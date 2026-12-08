@@ -41,6 +41,9 @@ jobs:
           # Убираем цель build_time (echo/date под Ninja на Windows ломаются)
           sed -i '/^add_custom_target(/,/^)/d; /^add_dependencies(/d' SilentAim/CMakeLists.txt
 
+          # U+25CF не представим в CP1251 (-fexec-charset), заменяем на U+2022
+          sed -i 's/●/•/g' SilentAim/SilentAim.cpp
+
           # Статическая линковка рантайма (иначе .asi потребует libstdc++-6.dll и др.),
           # системные либы и группа для циклических зависимостей статических библиотек
           cat >> SilentAim/CMakeLists.txt <<'CMAKE'
@@ -80,7 +83,7 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DEXPORT_LIST=OFF \
-            -DCMAKE_CXX_FLAGS="-m32 -fpermissive -include cstdint -include cstring -include algorithm"
+            -DCMAKE_CXX_FLAGS="-m32 -fpermissive -include cstdint -include cstring -include algorithm -include memory"
 
       - name: Build
         run: cmake --build build --parallel -- -k 0
