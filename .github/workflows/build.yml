@@ -1,24 +1,21 @@
-
 name: Build ASI (32-bit)
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-
-permissions:
-  contents: read
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
-
+    defaults:
+      run:
+        shell: msys2 {0}
     steps:
-      - name: Checkout sources
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install MinGW 32-bit
+      - name: Setup MSYS2 (MinGW32)
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW32
@@ -26,53 +23,50 @@ jobs:
           install: >-
             mingw-w64-i686-gcc
             mingw-w64-i686-cmake
-            make
+            mingw-w64-i686-ninja
+            mingw-w64-i686-boost
+            mingw-w64-i686-ccache
 
-      - name: Prepare project
-        shell: msys2 {0}
+      # Корневой CMakeLists.txt описывает сам модуль SilentAim, но лежит в корне
+      # и без add_subdirectory. Переносим его в SilentAim/ и делаем новый корень.
+      - name: Prepare CMake layout
         run: |
-          cp CMakeLists.txt SilentAim/CMakeLists.txt
-          sed -i 's|../base/sys/SRSignal|../SRSignal|g' SilentAim/CMakeLists.txt
-          sed -i 's|../base/llmo/SRHookVtable|../SRHookVtable|g' SilentAim/CMakeLists.txt
-
-          cat > CMakeLists.txt <<'EOF'
-          cmake_minimum_required(VERSION 3.16)
-          project(SilentAimBuild LANGUAGES C CXX)
-
-          set(CMAKE_CXX_STANDARD 17)
-          set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
+          mv CMakeLists.txt SilentAim/CMakeLists.txt
+          cat > CMakeLists.txt <<'CMAKE'
+          cmake_minimum_required(VERSION 3.10)
+          project(SilentAimRoot CXX C)
+          include_directories(
+            ${CMAKE_SOURCE_DIR}
+            ${CMAKE_SOURCE_DIR}/base
+            ${CMAKE_SOURCE_DIR}/base/d3d9/imgui
+            ${CMAKE_SOURCE_DIR}/gtasa
+            ${CMAKE_SOURCE_DIR}/llmo
+            ${CMAKE_SOURCE_DIR}/FileMan
+            ${CMAKE_SOURCE_DIR}/SRSignal
+            ${CMAKE_SOURCE_DIR}/SRHookVtable
+          )
           add_subdirectory(base)
           add_subdirectory(llmo)
           add_subdirectory(gtasa)
           add_subdirectory(FileMan)
           add_subdirectory(SilentAim)
-          EOF
+          CMAKE
+          sed -i 's/^cmake_minimum_required(VERSION 2.8)/cmake_minimum_required(VERSION 3.10)/' */CMakeLists.txt
 
       - name: Configure
-        shell: msys2 {0}
-        run: |
-          cmake -S . -B build \
-            -G "MSYS Makefiles" \
-            -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-m32"
 
       - name: Build
-        shell: msys2 {0}
-        run: |
-          cmake --build build --parallel 2
+        run: cmake --build build --parallel
 
-      - name: Collect ASI
-        shell: msys2 {0}
+      - name: Collect artifact
         run: |
-          mkdir -p output
-          find . -type f -name "*.asi" \
-            -not -path "./output/*" \
-            -exec cp {} output/ \;
-          test -n "$(find output -name '*.asi' -print -quit)"
+          mkdir -p out
+          find . -name "*.asi" -not -path "./out/*" -exec cp -v {} out/ \;
+          ls -l out
 
-      - name: Upload ASI
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: SilentAim-ASI-win32
-          path: output/*.asi
+          path: out/*.asi
           if-no-files-found: error
