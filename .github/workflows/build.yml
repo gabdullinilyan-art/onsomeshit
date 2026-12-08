@@ -39,7 +39,7 @@ jobs:
           mv CMakeLists.txt SilentAim/CMakeLists.txt
 
           # Убираем цель build_time (echo/date под Ninja на Windows ломаются)
-          perl -0pi -e 's/add_custom_target\(.*?\n\)\n//s; s/add_dependencies\([^\n]*\)\n//g' SilentAim/CMakeLists.txt
+          sed -i '/^add_custom_target(/,/^)/d; /^add_dependencies(/d' SilentAim/CMakeLists.txt
 
           # Статическая линковка рантайма (иначе .asi потребует libstdc++-6.dll и др.),
           # системные либы и группа для циклических зависимостей статических библиотек
