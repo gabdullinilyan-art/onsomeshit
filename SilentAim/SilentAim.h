@@ -2,11 +2,6 @@
 #define SilentAim_H
 
 #include "loader/loader.h"
-#include <algorithm>
-#include <cmath>
-#include <deque>
-#include <string>
-#include <vector>
 #include <gtasa.hpp>
 #include <sys/SRDescent.h>
 #include <cfileini.h>
@@ -64,7 +59,8 @@ private:
 	float range[14]{};
 	bool wallshot[14]{};
 	int targetTime[14]{};
-	int selectedBone[14]{}; // 0 Face, 1 Throat, 2 Chest, 3 Abdomen, 4 Pelvis, 5/6 elbows, 7/8 knees
+	unsigned boneMask[14]{}; // битовая маска выбранных костей (индексы kBones[] в SilentAim.cpp)
+	bool targetLock = true;  // удерживать цель за пределами FOV, пока держится прицел/огонь
 	bool useWeapon[14]{};
 	bool shortTarget[14]{};
 	int missing[14]{};
@@ -98,8 +94,6 @@ private:
 	void loadConfig();
 	void saveConfig();	
 	CFileIni *config = nullptr;
-	RwV3D getSelectedBonePos( CPed *ped, int selection ) const;
-	static const char *getBoneLabel( int selection );
 	void updateCombo();
 };
 
