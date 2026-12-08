@@ -7,7 +7,6 @@
 #include <d3d9/notifications.h>
 #include <d3d9/texture.h>
 
-
 SilentAim::SilentAim() : SRDescent() {
 
 
@@ -698,13 +697,13 @@ void SilentAim::initMenu() {
     };
 
     static const char *weaponNames[14] = {
-        "Пистолет", "Глушитель", "Desert Eagle", "Дробовик", "Обрез", "Боевой дробовик",
-        "Узи", "MP5", "AK-47", "M4", "Tec-9", "Винтовка", "Снайперская", "Тяжёлое оружие"
+        "Pistol", "Silenced Pistol", "Desert Eagle", "Shotgun", "Sawed-off", "Combat Shotgun",
+        "Micro SMG", "MP5", "AK-47", "M4", "Tec-9", "Rifle", "Sniper Rifle", "Heavy Weapon"
     };
     static const char *boneNames[9] = {
-        "Голова", "Шея", "Грудь", "Живот", "Таз", "Левая рука", "Правая рука", "Левая нога", "Правая нога"
+        "Head", "Neck", "Chest", "Abdomen", "Pelvis", "Left Arm", "Right Arm", "Left Leg", "Right Leg"
     };
-    static const char *pageNames[4] = { "Главная", "Скелет CJ", "Оружие", "Настройки" };
+    static const char *pageNames[4] = { "Main", "CJ Skeleton", "Weapon", "Settings" };
     static int activePage = 0;
 
     g_class.DirectX->onImGuiDraw += [this]() {
@@ -729,7 +728,7 @@ void SilentAim::initMenu() {
                           ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize) ) {
             ImGui::TextColored(ImVec4(0.70f, 0.43f, 1.0f, 1.0f), "SILENT AIM");
             ImGui::SameLine();
-            ImGui::TextDisabled("Настройки проекта");
+            ImGui::TextDisabled("Project settings");
             ImGui::Separator();
 
             ImGui::BeginChild("##sidebar", ImVec2(155.0f, 0.0f), true);
@@ -739,51 +738,51 @@ void SilentAim::initMenu() {
             }
             ImGui::Spacing();
             ImGui::Separator();
-            ImGui::TextDisabled("Состояние");
+            ImGui::TextDisabled("Status");
             ImGui::TextColored(activate ? ImVec4(0.25f, 0.85f, 0.45f, 1.0f) : ImVec4(0.85f, 0.55f, 0.25f, 1.0f),
-                               activate ? "● Активен" : "● Выключен");
+                               activate ? "* Active" : "* Disabled");
             ImGui::EndChild();
             ImGui::SameLine();
 
             ImGui::BeginChild("##content", ImVec2(0.0f, 0.0f), false);
             if ( activePage == 0 ) {
-                ImGui::Text("Основные функции");
+                ImGui::Text("Main functions");
                 ImGui::Separator();
-                ImGui::Checkbox("Включить Silent Aim", &activate);
-                ImGui::Checkbox("Режим удержания клавиши", &holdButton);
-                ImGui::TextDisabled("Закрепление цели работает автоматически при удержании прицела/огня.");
-                ImGui::Checkbox("Показывать уведомления", &showNotif);
+                ImGui::Checkbox("Enable Silent Aim", &activate);
+                ImGui::Checkbox("Hold key mode", &holdButton);
+                ImGui::TextDisabled("Target lock works automatically while aiming/firing.");
+                ImGui::Checkbox("Show notifications", &showNotif);
                 ImGui::Spacing();
-                ImGui::Text("Активация");
-                ImGui::Checkbox("Использовать комбинацию клавиш", &useCombo);
-                ImGui::Text("Клавиша 1: %s", SRKeys::getKey(key1).c_str());
+                ImGui::Text("Activation");
+                ImGui::Checkbox("Use key combination", &useCombo);
+                ImGui::Text("Key 1: %s", SRKeys::getKey(key1).c_str());
                 ImGui::SameLine();
-                if ( ImGui::Button(processKey1Change ? "Нажмите клавишу##k1" : "Изменить##k1") )
+                if ( ImGui::Button(processKey1Change ? "Press a key##k1" : "Change##k1") )
                     processKey1Change = true;
                 if ( useCombo ) {
-                    ImGui::Text("Клавиша 2: %s", SRKeys::getKey(key2).c_str());
+                    ImGui::Text("Key 2: %s", SRKeys::getKey(key2).c_str());
                     ImGui::SameLine();
-                    if ( ImGui::Button(processKey2Change ? "Нажмите клавишу##k2" : "Изменить##k2") )
+                    if ( ImGui::Button(processKey2Change ? "Press a key##k2" : "Change##k2") )
                         processKey2Change = true;
                 }
                 ImGui::Spacing();
-                ImGui::Text("Текущая конфигурация оружия");
-                ImGui::Combo("Оружие", &editingWeapon, weaponNames, 14);
+                ImGui::Text("Current weapon config");
+                ImGui::Combo("Weapon", &editingWeapon, weaponNames, 14);
                 if ( editingWeapon < 0 ) editingWeapon = 0;
                 if ( editingWeapon > 13 ) editingWeapon = 13;
-                ImGui::SliderFloat("Дальность", &range[editingWeapon], 2.0f, 400.0f, "%.1f м");
-                ImGui::SliderInt("Время удержания", &targetTime[editingWeapon], 0, 5000, "%d мс");
+                ImGui::SliderFloat("Range", &range[editingWeapon], 2.0f, 400.0f, "%.1f m");
+                ImGui::SliderInt("Hold time", &targetTime[editingWeapon], 0, 5000, "%d ms");
                 if ( selectedBone[editingWeapon] < 0 || selectedBone[editingWeapon] >= 9 ) selectedBone[editingWeapon] = 2;
-                ImGui::Text("Выбранная кость: %s", boneNames[selectedBone[editingWeapon]]);
-                if ( ImGui::Button("Открыть селектор костей") ) activePage = 1;
+                ImGui::Text("Selected bone: %s", boneNames[selectedBone[editingWeapon]]);
+                if ( ImGui::Button("Open bone selector") ) activePage = 1;
             }
             else if ( activePage == 1 ) {
-                ImGui::Text("Селектор костей CJ");
+                ImGui::Text("CJ bone selector");
                 ImGui::Separator();
-                ImGui::Combo("Оружие", &editingWeapon, weaponNames, 14);
+                ImGui::Combo("Weapon", &editingWeapon, weaponNames, 14);
                 if ( editingWeapon < 0 ) editingWeapon = 0;
                 if ( editingWeapon > 13 ) editingWeapon = 13;
-                ImGui::Text("Выбери точку на схеме или в списке:");
+                ImGui::Text("Pick a point on the diagram or in the list:");
 
                 ImVec2 origin = ImGui::GetCursorScreenPos();
                 ImDrawList *draw = ImGui::GetWindowDrawList();
@@ -820,28 +819,28 @@ void SilentAim::initMenu() {
                 ImGui::EndGroup();
                 ImGui::Spacing();
                 if ( selectedBone[editingWeapon] < 0 || selectedBone[editingWeapon] >= 9 ) selectedBone[editingWeapon] = 2;
-                ImGui::Text("Выбрано: %s", boneNames[selectedBone[editingWeapon]]);
+                ImGui::Text("Selected: %s", boneNames[selectedBone[editingWeapon]]);
             }
             else if ( activePage == 2 ) {
-                ImGui::Text("Настройки оружия");
+                ImGui::Text("Weapon settings");
                 ImGui::Separator();
-                ImGui::Combo("Оружие", &editingWeapon, weaponNames, 14);
+                ImGui::Combo("Weapon", &editingWeapon, weaponNames, 14);
                 if ( editingWeapon < 0 ) editingWeapon = 0;
                 if ( editingWeapon > 13 ) editingWeapon = 13;
-                ImGui::Checkbox("Использовать для этого оружия", &useWeapon[editingWeapon]);
-                ImGui::SliderFloat("Дальность", &range[editingWeapon], 2.0f, 400.0f, "%.1f м");
-                ImGui::SliderInt("Время удержания", &targetTime[editingWeapon], 0, 5000, "%d мс");
-                ImGui::SliderInt("Вероятность отклонения", &missing[editingWeapon], 0, 100, "%d%%");
+                ImGui::Checkbox("Use for this weapon", &useWeapon[editingWeapon]);
+                ImGui::SliderFloat("Range", &range[editingWeapon], 2.0f, 400.0f, "%.1f m");
+                ImGui::SliderInt("Hold time", &targetTime[editingWeapon], 0, 5000, "%d ms");
+                ImGui::SliderInt("Miss chance", &missing[editingWeapon], 0, 100, "%d%%");
                 ImGui::Checkbox("WallShot", &wallshot[editingWeapon]);
-                ImGui::Checkbox("Короткая цель", &shortTarget[editingWeapon]);
-                ImGui::Checkbox("Поворот модели", &skinRot[editingWeapon]);
-                ImGui::Checkbox("Плавный поворот камеры", &smothCam[editingWeapon]);
+                ImGui::Checkbox("Short target", &shortTarget[editingWeapon]);
+                ImGui::Checkbox("Model rotation", &skinRot[editingWeapon]);
+                ImGui::Checkbox("Smooth camera rotation", &smothCam[editingWeapon]);
                 ImGui::Checkbox("No recoil / No spread", &norecoil[editingWeapon]);
                 if ( selectedBone[editingWeapon] < 0 || selectedBone[editingWeapon] >= 9 ) selectedBone[editingWeapon] = 2;
-                ImGui::Text("Кость: %s", boneNames[selectedBone[editingWeapon]]);
-                if ( ImGui::Button("Выбрать кость") ) activePage = 1;
+                ImGui::Text("Bone: %s", boneNames[selectedBone[editingWeapon]]);
+                if ( ImGui::Button("Select bone") ) activePage = 1;
                 ImGui::SameLine();
-                if ( ImGui::Button("Скопировать настройки на всё оружие") ) {
+                if ( ImGui::Button("Copy settings to all weapons") ) {
                     for ( int i = 0; i < 14; ++i ) {
                         if ( i == editingWeapon ) continue;
                         range[i] = range[editingWeapon];
@@ -858,13 +857,13 @@ void SilentAim::initMenu() {
                 }
             }
             else {
-                ImGui::Text("Настройки и диагностика");
+                ImGui::Text("Settings and diagnostics");
                 ImGui::Separator();
-                ImGui::Checkbox("Показывать уведомления", &showNotif);
-                ImGui::Checkbox("Отладочная информация", &debugAiming);
-                ImGui::SliderInt("Уровень диагностики", &debugLevel, 0, 6);
-                ImGui::TextDisabled("Версия меню: 1.0  |  RADMIR CRMP");
-                ImGui::TextDisabled("Изменения применяются сразу.");
+                ImGui::Checkbox("Show notifications", &showNotif);
+                ImGui::Checkbox("Debug info", &debugAiming);
+                ImGui::SliderInt("Diagnostics level", &debugLevel, 0, 6);
+                ImGui::TextDisabled("Menu version: 1.0  |  RADMIR CRMP");
+                ImGui::TextDisabled("Changes apply immediately.");
             }
             ImGui::EndChild();
         }
