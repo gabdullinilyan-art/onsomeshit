@@ -1,26 +1,54 @@
-name: Unpack ZIP
+name: Build ASI (32-bit)
 
 on:
+  push:
+    branches: [main, master]
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  unpack:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout sources
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-      - name: Extract ZIP
-        run: |
-          unzip -o SilentAim_merged_full_optimized.zip -d .
-          rm SilentAim_merged_full_optimized.zip
+      - name: Install 32-bit MinGW toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: true
+          install: >-
+            mingw-w64-i686-toolchain
+            mingw-w64-i686-cmake
+            mingw-w64-i686-make
+            mingw-w64-i686-boost
+            git
 
-      - name: Commit files
+      - name: Configure
+        shell: msys2 {0}
+        run: cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DUPX=OFF -DALLOWRENAME=OFF
+
+      - name: Build
+        shell: msys2 {0}
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Collect ASI
+        shell: pwsh
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "Extract archive into main" || exit 0
-          git push origin HEAD:main
+          $asi = Get-ChildItem -Path . -Recurse -Filter *.asi | Where-Object { $_.FullName -notmatch '\\build\\' } | Select-Object -First 1
+          if (-not $asi) { throw 'Build finished but no .asi file was produced.' }
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          Copy-Item $asi.FullName artifacts/SilentAim.asi
+
+      - name: Upload ASI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilentAim-ASI-win32
+          path: artifacts/SilentAim.asi
+          if-no-files-found: error
