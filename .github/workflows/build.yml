@@ -24,17 +24,35 @@ jobs:
             mingw-w64-i686-gcc
             mingw-w64-i686-cmake
             mingw-w64-i686-ninja
-            mingw-w64-i686-boost
-            mingw-w64-i686-ccache
 
-      # Корневой CMakeLists.txt описывает сам модуль SilentAim, но лежит в корне
-      # и без add_subdirectory. Переносим его в SilentAim/ и делаем новый корень.
+      - name: Show toolchain and DirectX libs
+        run: |
+          g++ --version | head -1
+          cmake --version | head -1
+          ls "$MINGW_PREFIX/lib" | grep -iE "d3dx9|dxerr9|wininet|dbghelp" || true
+          ls "$MINGW_PREFIX/include" | grep -iE "^(d3dx9|dxerr9)" || true
+
+      # Корневой CMakeLists.txt описывает сам модуль, но лежит в корне и без
+      # add_subdirectory. Переносим в SilentAim/ и создаём новый корневой.
       - name: Prepare CMake layout
         run: |
           mv CMakeLists.txt SilentAim/CMakeLists.txt
+
+          # Убираем цель build_time (echo/date под Ninja на Windows ломаются)
+          perl -0pi -e 's/add_custom_target\(.*?\n\)\n//s; s/add_dependencies\([^\n]*\)\n//g' SilentAim/CMakeLists.txt
+
+          # Статическая линковка рантайма (иначе .asi потребует libstdc++-6.dll и др.),
+          # системные либы и группа для циклических зависимостей статических библиотек
+          cat >> SilentAim/CMakeLists.txt <<'CMAKE'
+          target_link_options(${PROJECT_NAME} PRIVATE -static -static-libgcc -static-libstdc++)
+          target_link_libraries(${PROJECT_NAME}
+            $<LINK_GROUP:RESCAN,AsiBase,llmo,gtasa,FileMan>
+            wininet user32 gdi32 imm32 winmm d3d9 d3dx9 dxerr9 dbghelp)
+          CMAKE
+
           cat > CMakeLists.txt <<'CMAKE'
-          cmake_minimum_required(VERSION 3.10)
-          project(SilentAimRoot CXX C)
+          cmake_minimum_required(VERSION 3.24)
+          project(SilentAimRoot CXX)
           include_directories(
             ${CMAKE_SOURCE_DIR}
             ${CMAKE_SOURCE_DIR}/base
@@ -51,13 +69,21 @@ jobs:
           add_subdirectory(FileMan)
           add_subdirectory(SilentAim)
           CMAKE
-          sed -i 's/^cmake_minimum_required(VERSION 2.8)/cmake_minimum_required(VERSION 3.10)/' */CMakeLists.txt
+
+          # CMake 4 не принимает минимальную версию ниже 3.5
+          find base llmo gtasa FileMan SRSignal SRHookVtable SilentAim -name CMakeLists.txt \
+            -not -path "*/imgui/examples/*" -not -path "*/example/*" \
+            -exec sed -i 's/^cmake_minimum_required(VERSION 2\.8)/cmake_minimum_required(VERSION 3.10)/' {} +
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-m32"
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DEXPORT_LIST=OFF \
+            -DCMAKE_CXX_FLAGS="-m32 -fpermissive -include cstdint -include cstring -include algorithm"
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel -- -k 0
 
       - name: Collect artifact
         run: |
