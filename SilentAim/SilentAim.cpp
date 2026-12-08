@@ -6,6 +6,103 @@
 #include <d3d9/d3drender.h>
 #include <d3d9/notifications.h>
 #include <d3d9/texture.h>
+#include <algorithm>
+#include <cfloat>
+#include <cstring>
+#include <d3d9.h>
+#include "CJTexture.h"
+
+// ---- Скелет CJ. ID костей GTA:SA (ePedBones). Старый BodyPed::Head::Throat=4 на деле UPPERTORSO,
+// Torso::Chest=3 на деле SPINE1 — отсюда были «сломанные» кости. Здесь ID заданы явно.
+enum PedBoneId : int {
+	PB_PELVIS = 2, PB_SPINE = 3, PB_UPPERTORSO = 4, PB_NECK = 5, PB_HEAD = 8,
+	PB_R_SHOULDER = 22, PB_R_ELBOW = 23, PB_R_WRIST = 24,
+	PB_L_SHOULDER = 32, PB_L_ELBOW = 33, PB_L_WRIST = 34,
+	PB_L_HIP = 41, PB_L_KNEE = 42, PB_L_ANKLE = 43,
+	PB_R_HIP = 51, PB_R_KNEE = 52, PB_R_ANKLE = 53,
+};
+struct BoneDef {
+	const char *name;
+	int			id;
+	float		x, y; // позиция маркера в пикселях картинки CJ (CJ_W x CJ_H, вид спереди)
+};
+static const BoneDef kBones[] = {
+	{ u8"Голова", PB_HEAD, 62, 27 },
+	{ u8"Шея", PB_NECK, 60, 41 },
+	{ u8"Грудь", PB_UPPERTORSO, 57, 75 },
+	{ u8"Живот", PB_SPINE, 56, 112 },
+	{ u8"Таз", PB_PELVIS, 56, 145 },
+	{ u8"Правое плечо", PB_R_SHOULDER, 22, 58 },
+	{ u8"Левое плечо", PB_L_SHOULDER, 93, 60 },
+	{ u8"Правый локоть", PB_R_ELBOW, 15, 115 },
+	{ u8"Левый локоть", PB_L_ELBOW, 101, 115 },
+	{ u8"Правая кисть", PB_R_WRIST, 11, 170 },
+	{ u8"Левая кисть", PB_L_WRIST, 100, 172 },
+	{ u8"Правое бедро", PB_R_HIP, 41, 165 },
+	{ u8"Левое бедро", PB_L_HIP, 72, 165 },
+	{ u8"Правое колено", PB_R_KNEE, 31, 240 },
+	{ u8"Левое колено", PB_L_KNEE, 70, 240 },
+	{ u8"Правая стопа", PB_R_ANKLE, 22, 318 },
+	{ u8"Левая стопа", PB_L_ANKLE, 72, 322 },
+};
+static constexpr int	 BONE_COUNT		  = (int)( sizeof( kBones ) / sizeof( kBones[0] ) );
+static constexpr unsigned BONE_MASK_ALL	  = ( 1u << BONE_COUNT ) - 1u;
+static constexpr unsigned BONE_MASK_DEFAULT = 1u << 2; // Грудь
+static int popBits( unsigned m ) { int n = 0; for ( ; m; m &= m - 1 ) ++n; return n; }
+
+// ---- Текстура CJ: декодируем встроенную палитру+RLE в D3DPOOL_MANAGED (переживает Reset устройства).
+static IDirect3DTexture9 *g_cjTex	= nullptr;
+static bool				  g_cjTried = false;
+static std::vector<unsigned char> b64dec( const char *s ) {
+	static signed char T[256];
+	static bool		   init = false;
+	if ( !init ) {
+		std::memset( T, -1, sizeof( T ) );
+		const char *al = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+		for ( int i = 0; i < 64; ++i ) T[(unsigned char)al[i]] = (signed char)i;
+		init = true;
+	}
+	std::vector<unsigned char> out;
+	unsigned acc = 0;
+	int		 bits = 0;
+	for ( ; *s; ++s ) {
+		const signed char v = T[(unsigned char)*s];
+		if ( v < 0 ) continue;
+		acc = ( acc << 6 ) | (unsigned)v;
+		bits += 6;
+		if ( bits >= 8 ) {
+			bits -= 8;
+			out.push_back( (unsigned char)( ( acc >> bits ) & 0xFF ) );
+		}
+	}
+	return out;
+}
+static IDirect3DTexture9 *cjGetTexture() {
+	if ( g_cjTex || g_cjTried ) return g_cjTex;
+	g_cjTried = true; // одна попытка: при ошибке меню работает без картинки
+	if ( !g_class.DirectX ) return nullptr;
+	IDirect3DDevice9 *dev = g_class.DirectX->d3d9_device();
+	if ( !dev ) return nullptr;
+	const auto pal = b64dec( CJ_PAL_B64 );
+	const auto rle = b64dec( CJ_RLE_B64 );
+	if ( pal.size() < 256 * 3 ) return nullptr;
+	IDirect3DTexture9 *tex = nullptr;
+	if ( FAILED( dev->CreateTexture( CJ_W, CJ_H, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, nullptr ) ) || !tex ) return nullptr;
+	D3DLOCKED_RECT lr;
+	if ( FAILED( tex->LockRect( 0, &lr, nullptr, 0 ) ) ) { tex->Release(); return nullptr; }
+	int px = 0;
+	const int total = CJ_W * CJ_H;
+	for ( size_t i = 0; i + 1 < rle.size() && px < total; i += 2 ) {
+		const int n = rle[i], idx = rle[i + 1];
+		const DWORD col = ( idx && (size_t)idx * 3 + 2 < pal.size() ) ? ( 0xFF000000u | ( (DWORD)pal[idx * 3] << 16 ) | ( (DWORD)pal[idx * 3 + 1] << 8 ) | pal[idx * 3 + 2] ) : 0u;
+		for ( int k = 0; k < n && px < total; ++k, ++px )
+			( (DWORD *)( (unsigned char *)lr.pBits + ( px / CJ_W ) * lr.Pitch ) )[px % CJ_W] = col;
+	}
+	tex->UnlockRect( 0 );
+	g_cjTex = tex;
+	return g_cjTex;
+}
+
 
 SilentAim::SilentAim() : SRDescent() {
 
@@ -18,7 +115,7 @@ SilentAim::SilentAim() : SRDescent() {
 	for ( int i = 0; i < 14; ++i ) {
 		weapon[i] = nullptr;
 		range[i]	   = 100.0f;
-		selectedBone[i] = 2;
+		boneMask[i] = BONE_MASK_DEFAULT;
 		targetTime[i]  = 500;
 		wallshot[i]	   = false;
 		useWeapon[i]   = true;
@@ -238,6 +335,7 @@ SilentAim::SilentAim() : SRDescent() {
 }
 
 SilentAim::~SilentAim() {
+	if ( g_cjTex ) { g_cjTex->Release(); g_cjTex = nullptr; }
 	// Release owned objects defensively; constructor may have exited part-way through.
 	if ( aim ) { delete aim; aim = nullptr; }
 	if ( g_class.DirectX ) {
@@ -430,68 +528,34 @@ bool SilentAim::FindTarget( RwV3D &cam, RwV3D &vec, float maxDist ) {
 	if ( !LOCAL_PLAYER->matrix ) return false;
 
 	float maxRange = range[curWid];
-	CPed *target = nullptr, *ped = nullptr;
+	CPed *target = nullptr;
 
-	// Проверяет, что заданная координата находится в определенном от игрока угле
-	auto inFov = [this]( const RwV3D &pos, const float &fov ) {
-		auto angle = LOCAL_PLAYER->matrix->pos.angle( pos );
-		auto pi	   = acos( -1.0f );
-		if ( angle > pi ) angle = -pi + ( angle - pi );
-		if ( angle < -pi ) angle = pi - ( angle + pi );
-		float delta[2]{ 0.0f };
-		if ( angle > originalAngle ) {
-			delta[0] = angle - originalAngle;
-			delta[1] = originalAngle - angle + 2 * pi;
-		} else {
-			delta[0] = originalAngle - angle;
-			delta[1] = angle - originalAngle + 2 * pi;
+	// Лучшая кость из выбранных (маска) для данного педа: ближайшая к прицелу на экране, в пределах
+	// дальности, видимая (или wallshot). fov — радиус на экране; для удерживаемой цели он снят.
+	const unsigned mask = boneMask[curWid] ? boneMask[curWid] : BONE_MASK_DEFAULT;
+	const auto evalPed = [&]( CPed *p, float maxD, float fov, RwV3D &outPos, float &outLen ) -> bool {
+		if ( !p || !p->isValid() || !p->matrix || p->isDriving() ) return false;
+		bool found = false;
+		float best = fov;
+		for ( int b = 0; b < BONE_COUNT; ++b ) {
+			if ( !( mask & ( 1u << b ) ) ) continue;
+			const RwV3D pos = p->getBonePos( (byte)kBones[b].id );
+			if ( pos == RwV3D( 0, 0, 0 ) ) continue;
+			if ( ( pos - cam ).length() > maxD ) continue;
+			const float len = ( RwV2D( 339.1f, 179.1f ) - ConvertGlobalXYZToGameScreenXY( pos ) ).length();
+			if ( len > best ) continue;
+			if ( !IsLineOfSightClear( cam, pos, true, true, false, true, false, false, false ) && !wallshot[curWid] ) continue;
+			best   = len;
+			outPos = pos;
+			outLen = len;
+			found  = true;
 		}
-		auto r = ( ( delta[0] > delta[1] ) ? delta[1] : delta[0] );
-		//		notif->addText( std::string::sprintf( "|%.2f - %.2f| = min(%.2f, %.2f) = %.2f", originalAngle,
-		// angle, 										   delta[0], delta[1], r ) );
-		if ( r > fov ) return false;
-		return true;
+		return found;
 	};
 
-	// Проверяет, что указанные координаты входят в заданный радиус, и если это так, то сужает его, что бы
-	// в дальнейшем не искать координаты расположенные дальше. В ходе проверки учитывает препятствия, если
-	// не включен wallshot
-	const auto checkPos = [this, inFov, &cam, &maxRange, &target, &maxDist]( CPed *ped, const RwV3D &pos, RwV3D &vec,
-																			 const float &fov = 1.57 ) {
-		auto dist = ( pos - cam ).length();
-		if ( dist <= maxDist /*&& inFov( pos, fov )*/ ) {
-			auto len = ( RwV2D( 339.1f, 179.1f ) - ConvertGlobalXYZToGameScreenXY( pos ) ).length();
-			if ( len <= maxRange ) {
-				if ( IsLineOfSightClear( cam, pos, true, !ped->isDriving(), false, true, false, false, false ) ||
-					 wallshot[curWid] ) {
-					maxRange = len;
-					vec		 = pos;
-					if ( ped ) {
-						target = ped;
-						if ( debugAiming && paid && debugLevel > 3 )
-							notif->addText( SRString::format<char>( "\t{00FF00}CANDIDAT %08X", (size_t)ped ) );
-					}
-				}
-			} else if ( debugAiming && paid && debugLevel > 4 )
-				notif->addText( SRString::format<char>( "\t{FF0000}%.1f, %.1f, %.1f not in range (%.1f > %.1f)", pos.fX,
-														pos.fY, pos.fZ, len, maxRange ) );
-		} else if ( debugAiming && paid && debugLevel > 5 )
-			notif->addText( SRString::format<char>( "\t{FF0000}%.1f, %.1f, %.1f so far (%.1f > %.1f)", pos.fX, pos.fY,
-													pos.fZ, dist, maxDist ) );
-	};
-
-	// Проверяем только выбранную в Body Selector кость.
-	const auto findAvailablePart = [this, &checkPos]( CPed *ped, RwV3D &vec, const float &fov = 1.57 ) {
-		RwV3D old;
-		if ( debugAiming && paid && debugLevel > 2 ) old = vec;
-		if ( ped && ped->isValid() && ped->matrix && !ped->isDriving() )
-			checkPos( ped, getSelectedBonePos( ped, selectedBone[curWid] ), vec, fov );
-		if ( debugAiming && paid && debugLevel > 2 && old != vec && showNotif )
-			notif->addText( "\tselected body part" );
-	};
-
-	// Закрепление выбранного персонажа. Пока удерживается прицел/огонь либо не истёк
-	// короткий интервал после выстрела, сначала проверяем прежнюю цель, а не выбираем новую.
+	// Таргет-лок: выбранный персонаж удерживается, пока зажат прицел/огонь (или не истекло время
+	// удержания). При включённом targetLock FOV для него не проверяется — цель «прилипает» и остаётся
+	// на ближайшей из выбранных костей, даже если вышла за круг FOV.
 	bool holdTarget = false;
 	const DWORD now = GetTickCount();
 	const bool aimHeld = g_class.events->gameKeyState( SRKeys::GameKeysOnFoot::AimWeapon );
@@ -501,20 +565,28 @@ bool SilentAim::FindTarget( RwV3D &cam, RwV3D &vec, float maxDist ) {
 		if ( !lockedTarget && LOCAL_PLAYER->TargetedPed )
 			lockedTarget = LOCAL_PLAYER->TargetedPed;
 		target = lockedTarget;
-		if ( target && target != LOCAL_PLAYER && target->isValid() && target->isOnScreen() &&
-			 !target->isActorDead() && target->matrix ) {
-			auto pos = target->matrix->pos;
-			findAvailablePart( target, pos );
-			if ( ( pos - cam ).length() <= maxDist ) {
-				auto len = ( ConvertGlobalXYZToGameScreenXY( pos ) - RwV2D( 339.1f, 179.1f ) ).length();
-				if ( len <= maxRange ) {
-					if ( debugAiming && paid && debugLevel > 1 && showNotif )
-						notif->addText( SRString::format<char>( "Locked target %08X", (size_t)target ) );
-					vec = pos;
-					holdTarget = true;
-				} else {
-					lockedTarget = nullptr;
-				}
+		// Указатель должен быть в актуальном пуле (на экране, жив, в дальности оружия) — защита от устаревшего CPed*.
+		const bool inPool = target && std::find( playerPool.begin(), playerPool.end(), target ) != playerPool.end();
+		if ( inPool && target != LOCAL_PLAYER && target->isValid() && !target->isActorDead() && target->matrix ) {
+			RwV3D pos = target->matrix->pos;
+			float len = 0.0f;
+			bool  ok  = false;
+			if ( target->isDriving() ) {
+				len = ( ConvertGlobalXYZToGameScreenXY( pos ) - RwV2D( 339.1f, 179.1f ) ).length();
+				ok	= ( pos - cam ).length() <= maxDist && ( targetLock || len <= maxRange );
+			} else {
+				ok = evalPed( target, maxDist, targetLock ? FLT_MAX : maxRange, pos, len );
+			}
+			if ( ok ) {
+				if ( debugAiming && paid && debugLevel > 1 && showNotif )
+					notif->addText( SRString::format<char>( "Locked target %08X", (size_t)target ) );
+				vec			  = pos;
+				holdTarget	  = true;
+				lockExpiresAt = now + (DWORD)( targetTime[curWid] > 0 ? targetTime[curWid] : 0 );
+			} else if ( targetLock && ( aimHeld || fireHeld ) ) {
+				// Цель закрыта препятствием/вне дальности кости — не переключаемся на другого, ждём.
+				target = nullptr;
+				return false;
 			} else {
 				lockedTarget = nullptr;
 			}
@@ -524,81 +596,54 @@ bool SilentAim::FindTarget( RwV3D &cam, RwV3D &vec, float maxDist ) {
 	}
 
 	if ( !holdTarget ) {
-		// Обходит игроков в пуле, если игрок  существует, не локальный и на экране, то выполняется ряд
-		// проверок по костям, с целью нахождения ближайшей к прицелу
+		// Обход пула: берём пед, у которого ближайшая к прицелу выбранная кость внутри FOV.
 		target = nullptr;
 		for ( auto &ped : playerPool ) {
 			if ( !ped || !ped->isValid() || !ped->matrix ) continue;
 			if ( debugAiming && paid && debugLevel > 2 && showNotif )
 				notif->addText( SRString::format<char>( "TRY %08X", (size_t)ped ) );
-			findAvailablePart( ped, vec );
+			RwV3D pos;
+			float len = 0.0f;
+			if ( evalPed( ped, maxDist, maxRange, pos, len ) ) {
+				maxRange = len;
+				vec		 = pos;
+				target	 = ped;
+			}
 		}
 	}
 
 	if ( skinRot[curWid] && !target && targetPed && targetPed->isValid() && targetPed->isOnScreen() ) {
 		if ( !targetPed->isActorDead() && targetPed->matrix ) {
-			target	 = targetPed;
-			auto pos = target->matrix->pos;
-			findAvailablePart( target, pos );
-			if ( ( pos - cam ).length() <= maxDist + 1.0f ) {
+			RwV3D pos;
+			float len = 0.0f;
+			if ( evalPed( targetPed, maxDist + 1.0f, FLT_MAX, pos, len ) ) {
 				auto pos2d	= ConvertGlobalXYZToGameScreenXY( pos );
-				auto len	= ( RwV2D( 339.1f, 179.1f ) - pos2d ).length();
 				auto mRange = range[curWid];
 				if ( pos2d.fX > 339.1f ) mRange += 38.2f;
-				if ( len <= mRange && originalAngle != targetAngle )
-					vec = pos;
-				else
-					target = nullptr;
-			} else
-				target = nullptr;
+				if ( len <= mRange && originalAngle != targetAngle ) {
+					target = targetPed;
+					vec	   = pos;
+				}
+			}
 		}
 	}
 
 	// Передаем найденного игрока в последующие функции и запоминаем его как закреплённую цель.
 	targetPed = target;
 	if ( target && target->isValid() && !target->isActorDead() ) {
-		lockedTarget = target;
+		lockedTarget  = target;
 		lockExpiresAt = GetTickCount() + (DWORD)( targetTime[curWid] > 0 ? targetTime[curWid] : 0 );
 	} else if ( !holdTarget ) {
-		lockedTarget = nullptr;
+		lockedTarget  = nullptr;
 		lockExpiresAt = 0;
 	}
 
 	if ( target ) {
-		// Конечная точка всегда соответствует выбранной кости; HeadShot удалён.
-		if ( !target->isDriving() ) {
-			auto selectedPos = getSelectedBonePos( target, selectedBone[curWid] );
-			if ( IsLineOfSightClear( cam, selectedPos, true, true, false, true, true, false, false ) || wallshot[curWid] )
-				vec = selectedPos;
-		}
-
 		if ( debugAiming && paid && debugLevel > 1 && showNotif )
 			notif->addText( SRString::format<char>( "{FFFF00}AIM %08X", (size_t)target ) );
 		return true;
 	}
 	return false;
-}
-
-const char *SilentAim::getBoneLabel( int selection ) {
-	static const char *labels[] = { "Head / Face", "Neck", "Chest", "Abdomen", "Pelvis", "Left arm", "Right arm", "Left leg", "Right leg" };
-	if ( selection < 0 || selection >= 9 ) selection = 2;
-	return labels[selection];
-}
-
-RwV3D SilentAim::getSelectedBonePos( CPed *ped, int selection ) const {
-	if ( !ped ) return RwV3D( 0, 0, 0 );
-	switch ( selection ) {
-	case 0: return ped->getBonePos( BodyPed::Head::Face );
-	case 1: return ped->getBonePos( BodyPed::Head::Throat );
-	case 2: return ped->getBonePos( BodyPed::Torso::Chest );
-	case 3: return ped->getBonePos( BodyPed::Torso::Venter );
-	case 4: return ped->getBonePos( BodyPed::Torso::Groin );
-	case 5: return ped->getBonePos( BodyPed::Arms::Left::Elbow );
-	case 6: return ped->getBonePos( BodyPed::Arms::Right::Elbow );
-	case 7: return ped->getBonePos( BodyPed::Legs::Left::Knee );
-	case 8: return ped->getBonePos( BodyPed::Legs::Right::Knee );
-	default: return ped->getBonePos( BodyPed::Torso::Chest );
-	}
 }
 
 void SilentAim::loadConfig() {
@@ -623,8 +668,8 @@ void SilentAim::loadConfig() {
 		range[i] = std::max( 2.0f, std::min( range[i], 400.0f ) );
 		targetTime[i] = config->init<int>( section + "targetTime", targetTime[i] );
 		targetTime[i] = std::max( 0, std::min( targetTime[i], 5000 ) );
-		selectedBone[i] = config->init<int>( section + "selectedBone", selectedBone[i] );
-		if ( selectedBone[i] < 0 || selectedBone[i] > 8 ) selectedBone[i] = 2;
+			boneMask[i] = (unsigned)config->init<int>( section + "boneMask", (int)boneMask[i] ) & BONE_MASK_ALL;
+			if ( !boneMask[i] ) boneMask[i] = BONE_MASK_DEFAULT;
 		wallshot[i] = config->init<int>( section + "wallshot", wallshot[i] ? 1 : 0 ) != 0;
 		useWeapon[i] = config->init<int>( section + "useWeapon", useWeapon[i] ? 1 : 0 ) != 0;
 		shortTarget[i] = config->init<int>( section + "shortTarget", shortTarget[i] ? 1 : 0 ) != 0;
@@ -654,7 +699,7 @@ void SilentAim::saveConfig() {
 		const auto section = std::string("Weapon") + std::to_string(i + 22) + "/";
 		config->write<float>( section + "range", range[i] );
 		config->write<int>( section + "targetTime", targetTime[i] );
-		config->write<int>( section + "selectedBone", selectedBone[i] );
+		config->write<int>( section + "boneMask", (int)boneMask[i] );
 		config->write<int>( section + "wallshot", wallshot[i] ? 1 : 0 );
 		config->write<int>( section + "useWeapon", useWeapon[i] ? 1 : 0 );
 		config->write<int>( section + "shortTarget", shortTarget[i] ? 1 : 0 );
@@ -697,13 +742,10 @@ void SilentAim::initMenu() {
     };
 
     static const char *weaponNames[14] = {
-        "Pistol", "Silenced Pistol", "Desert Eagle", "Shotgun", "Sawed-off", "Combat Shotgun",
-        "Micro SMG", "MP5", "AK-47", "M4", "Tec-9", "Rifle", "Sniper Rifle", "Heavy Weapon"
+        u8"Пистолет", u8"Глушитель", "Desert Eagle", u8"Дробовик", u8"Обрез", u8"Боевой дробовик",
+        u8"Узи", "MP5", "AK-47", "M4", "Tec-9", u8"Винтовка", u8"Снайперская", u8"Тяжёлое оружие"
     };
-    static const char *boneNames[9] = {
-        "Head", "Neck", "Chest", "Abdomen", "Pelvis", "Left Arm", "Right Arm", "Left Leg", "Right Leg"
-    };
-    static const char *pageNames[4] = { "Main", "CJ Skeleton", "Weapon", "Settings" };
+    static const char *pageNames[4] = { u8"Главная", u8"Скелет CJ", u8"Оружие", u8"Настройки" };
     static int activePage = 0;
 
     g_class.DirectX->onImGuiDraw += [this]() {
@@ -728,7 +770,7 @@ void SilentAim::initMenu() {
                           ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize) ) {
             ImGui::TextColored(ImVec4(0.70f, 0.43f, 1.0f, 1.0f), "SILENT AIM");
             ImGui::SameLine();
-            ImGui::TextDisabled("Project settings");
+            ImGui::TextDisabled(u8"Настройки проекта");
             ImGui::Separator();
 
             ImGui::BeginChild("##sidebar", ImVec2(155.0f, 0.0f), true);
@@ -738,114 +780,137 @@ void SilentAim::initMenu() {
             }
             ImGui::Spacing();
             ImGui::Separator();
-            ImGui::TextDisabled("Status");
+            ImGui::TextDisabled(u8"Состояние");
             ImGui::TextColored(activate ? ImVec4(0.25f, 0.85f, 0.45f, 1.0f) : ImVec4(0.85f, 0.55f, 0.25f, 1.0f),
-                               activate ? "* Active" : "* Disabled");
+                               activate ? u8"● Активен" : u8"● Выключен");
             ImGui::EndChild();
             ImGui::SameLine();
 
             ImGui::BeginChild("##content", ImVec2(0.0f, 0.0f), false);
             if ( activePage == 0 ) {
-                ImGui::Text("Main functions");
+                ImGui::Text(u8"Основные функции");
                 ImGui::Separator();
-                ImGui::Checkbox("Enable Silent Aim", &activate);
-                ImGui::Checkbox("Hold key mode", &holdButton);
-                ImGui::TextDisabled("Target lock works automatically while aiming/firing.");
-                ImGui::Checkbox("Show notifications", &showNotif);
+                ImGui::Checkbox(u8"Включить Silent Aim", &activate);
+                ImGui::Checkbox(u8"Режим удержания клавиши", &holdButton);
+                ImGui::Checkbox(u8"Таргет лок (цель не теряется за пределами FOV)", &targetLock);
+                ImGui::TextDisabled(u8"Цель берётся в FOV и удерживается, пока зажат прицел/огонь.");
+                ImGui::Checkbox(u8"Показывать уведомления", &showNotif);
                 ImGui::Spacing();
-                ImGui::Text("Activation");
-                ImGui::Checkbox("Use key combination", &useCombo);
-                ImGui::Text("Key 1: %s", SRKeys::getKey(key1).c_str());
+                ImGui::Text(u8"Активация");
+                ImGui::Checkbox(u8"Использовать комбинацию клавиш", &useCombo);
+                ImGui::Text(u8"Клавиша 1: %s", SRKeys::getKey(key1).c_str());
                 ImGui::SameLine();
-                if ( ImGui::Button(processKey1Change ? "Press a key##k1" : "Change##k1") )
+                if ( ImGui::Button(processKey1Change ? u8"Нажмите клавишу##k1" : u8"Изменить##k1") )
                     processKey1Change = true;
                 if ( useCombo ) {
-                    ImGui::Text("Key 2: %s", SRKeys::getKey(key2).c_str());
+                    ImGui::Text(u8"Клавиша 2: %s", SRKeys::getKey(key2).c_str());
                     ImGui::SameLine();
-                    if ( ImGui::Button(processKey2Change ? "Press a key##k2" : "Change##k2") )
+                    if ( ImGui::Button(processKey2Change ? u8"Нажмите клавишу##k2" : u8"Изменить##k2") )
                         processKey2Change = true;
                 }
                 ImGui::Spacing();
-                ImGui::Text("Current weapon config");
-                ImGui::Combo("Weapon", &editingWeapon, weaponNames, 14);
+                ImGui::Text(u8"Текущая конфигурация оружия");
+                ImGui::Combo(u8"Оружие", &editingWeapon, weaponNames, 14);
                 if ( editingWeapon < 0 ) editingWeapon = 0;
                 if ( editingWeapon > 13 ) editingWeapon = 13;
-                ImGui::SliderFloat("Range", &range[editingWeapon], 2.0f, 400.0f, "%.1f m");
-                ImGui::SliderInt("Hold time", &targetTime[editingWeapon], 0, 5000, "%d ms");
-                if ( selectedBone[editingWeapon] < 0 || selectedBone[editingWeapon] >= 9 ) selectedBone[editingWeapon] = 2;
-                ImGui::Text("Selected bone: %s", boneNames[selectedBone[editingWeapon]]);
-                if ( ImGui::Button("Open bone selector") ) activePage = 1;
+                ImGui::SliderFloat(u8"Дальность", &range[editingWeapon], 2.0f, 400.0f, u8"%.1f м");
+                ImGui::SliderInt(u8"Время удержания", &targetTime[editingWeapon], 0, 5000, u8"%d мс");
+                ImGui::Text(u8"Выбрано костей: %d / %d", popBits(boneMask[editingWeapon]), BONE_COUNT);
+                if ( ImGui::Button(u8"Открыть скелет CJ") ) activePage = 1;
             }
             else if ( activePage == 1 ) {
-                ImGui::Text("CJ bone selector");
+                ImGui::Text(u8"Скелет CJ");
                 ImGui::Separator();
-                ImGui::Combo("Weapon", &editingWeapon, weaponNames, 14);
+                ImGui::Combo(u8"Оружие", &editingWeapon, weaponNames, 14);
                 if ( editingWeapon < 0 ) editingWeapon = 0;
                 if ( editingWeapon > 13 ) editingWeapon = 13;
-                ImGui::Text("Pick a point on the diagram or in the list:");
+                unsigned &mask = boneMask[editingWeapon];
+                mask &= BONE_MASK_ALL;
+                if ( !mask ) mask = BONE_MASK_DEFAULT;
+                ImGui::Text(u8"Ставь галочки на костях CJ. Цель — ближайшая к прицелу из выбранных.");
 
                 ImVec2 origin = ImGui::GetCursorScreenPos();
                 ImDrawList *draw = ImGui::GetWindowDrawList();
-                const float cx = origin.x + 115.0f;
-                const float top = origin.y + 22.0f;
-                const ImU32 bodyCol = IM_COL32(175, 175, 190, 255);
-                const ImU32 jointCol = IM_COL32(135, 85, 205, 255);
-                const ImU32 selectedCol = IM_COL32(190, 115, 255, 255);
-                // Простая схема силуэта с отмеченными суставами.
-                draw->AddCircle(ImVec2(cx, top + 18), 13.0f, bodyCol, 20, 3.0f);
-                draw->AddLine(ImVec2(cx, top + 31), ImVec2(cx, top + 112), bodyCol, 7.0f);
-                draw->AddLine(ImVec2(cx - 39, top + 53), ImVec2(cx + 39, top + 53), bodyCol, 6.0f);
-                draw->AddLine(ImVec2(cx - 39, top + 53), ImVec2(cx - 52, top + 104), bodyCol, 5.0f);
-                draw->AddLine(ImVec2(cx + 39, top + 53), ImVec2(cx + 52, top + 104), bodyCol, 5.0f);
-                draw->AddLine(ImVec2(cx, top + 112), ImVec2(cx - 25, top + 190), bodyCol, 6.0f);
-                draw->AddLine(ImVec2(cx, top + 112), ImVec2(cx + 25, top + 190), bodyCol, 6.0f);
-                const ImVec2 joints[9] = {
-                    ImVec2(cx, top + 18), ImVec2(cx, top + 34), ImVec2(cx, top + 63),
-                    ImVec2(cx, top + 92), ImVec2(cx, top + 112), ImVec2(cx - 39, top + 53),
-                    ImVec2(cx + 39, top + 53), ImVec2(cx - 25, top + 190), ImVec2(cx + 25, top + 190)
-                };
-                for ( int b = 0; b < 9; ++b ) {
-                    const ImU32 c = ( selectedBone[editingWeapon] == b ) ? selectedCol : jointCol;
-                    draw->AddCircleFilled(joints[b], 7.0f, c, 16);
-                    draw->AddCircle(joints[b], 9.0f, IM_COL32(220, 190, 255, 220), 16, 1.5f);
+                const float S  = 1.2f;                    // масштаб картинки
+                const float x0 = ( 240.0f - CJ_W * S ) * 0.5f;
+                auto P = [&]( float x, float y ) { return ImVec2( origin.x + x0 + x * S, origin.y + y * S ); };
+                if ( IDirect3DTexture9 *tex = cjGetTexture() )
+                    draw->AddImage( (ImTextureID)tex, P( 0, 0 ), P( (float)CJ_W, (float)CJ_H ) );
+                else {
+                    draw->AddRectFilled( P( 0, 0 ), P( (float)CJ_W, (float)CJ_H ), IM_COL32( 30, 30, 40, 200 ), 6.0f );
+                    draw->AddText( P( 8, 8 ), IM_COL32( 255, 120, 120, 255 ), "CJ texture failed" );
                 }
-                ImGui::Dummy(ImVec2(245.0f, 220.0f));
-                ImGui::SameLine();
+
+                // метки костей-чекбоксов прямо на CJ
+                for ( int b = 0; b < BONE_COUNT; ++b ) {
+                    const bool on = ( mask & ( 1u << b ) ) != 0;
+                    const ImVec2 c0 = P( kBones[b].x, kBones[b].y ); // c0 уже в экранных координатах
+                    ImGui::SetCursorScreenPos( ImVec2( c0.x - 10.0f, c0.y - 10.0f ) );
+                    ImGui::PushID( b );
+                    if ( ImGui::InvisibleButton( "##bone", ImVec2( 20.0f, 20.0f ) ) ) {
+                        const unsigned nm = mask ^ ( 1u << b );
+                        if ( nm ) mask = nm; // минимум одна кость должна оставаться
+                    }
+                    const bool hov = ImGui::IsItemHovered();
+                    ImGui::PopID();
+                    draw->AddRectFilled( ImVec2( c0.x - 8, c0.y - 8 ), ImVec2( c0.x + 8, c0.y + 8 ),
+                                         on ? IM_COL32(190, 115, 255, 255) : IM_COL32(15, 15, 20, 210), 3.0f );
+                    draw->AddRect( ImVec2( c0.x - 8, c0.y - 8 ), ImVec2( c0.x + 8, c0.y + 8 ),
+                                   hov ? IM_COL32(255, 255, 255, 255) : IM_COL32(220, 190, 255, 230 ), 3.0f );
+                    if ( on ) { // галочка
+                        draw->AddLine( ImVec2( c0.x - 4, c0.y ), ImVec2( c0.x - 1, c0.y + 4 ), IM_COL32(255,255,255,255), 2.5f );
+                        draw->AddLine( ImVec2( c0.x - 1, c0.y + 4 ), ImVec2( c0.x + 5, c0.y - 4 ), IM_COL32(255,255,255,255), 2.5f );
+                    }
+                    if ( hov ) ImGui::SetTooltip( "%s", kBones[b].name );
+                }
+
+                ImGui::SetCursorScreenPos( ImVec2( origin.x + 255.0f, origin.y ) );
                 ImGui::BeginGroup();
-                for ( int b = 0; b < 9; ++b ) {
-                    if ( ImGui::Selectable(boneNames[b], selectedBone[editingWeapon] == b, 0, ImVec2(180.0f, 25.0f)) )
-                        selectedBone[editingWeapon] = b;
+                if ( ImGui::Button(u8"Все кости") ) mask = BONE_MASK_ALL;
+                ImGui::SameLine();
+                if ( ImGui::Button(u8"Сбросить") ) mask = BONE_MASK_DEFAULT;
+                ImGui::SameLine();
+                if ( ImGui::Button(u8"Скопировать на всё оружие") ) {
+                    for ( int i = 0; i < 14; ++i ) boneMask[i] = mask;
                 }
-                ImGui::EndGroup();
                 ImGui::Spacing();
-                if ( selectedBone[editingWeapon] < 0 || selectedBone[editingWeapon] >= 9 ) selectedBone[editingWeapon] = 2;
-                ImGui::Text("Selected: %s", boneNames[selectedBone[editingWeapon]]);
+                for ( int b = 0; b < BONE_COUNT; ++b ) {
+                    bool on = ( mask & ( 1u << b ) ) != 0;
+                    if ( ImGui::Checkbox( kBones[b].name, &on ) ) {
+                        const unsigned nm = on ? ( mask | ( 1u << b ) ) : ( mask & ~( 1u << b ) );
+                        if ( nm ) mask = nm;
+                    }
+                }
+                ImGui::Spacing();
+                ImGui::Text(u8"Выбрано: %d / %d", popBits( mask ), BONE_COUNT );
+                ImGui::EndGroup();
+                ImGui::SetCursorScreenPos( ImVec2( origin.x, origin.y + CJ_H * S + 8.0f ) );
+                ImGui::Dummy( ImVec2( 1.0f, 1.0f ) );
             }
             else if ( activePage == 2 ) {
-                ImGui::Text("Weapon settings");
+                ImGui::Text(u8"Настройки оружия");
                 ImGui::Separator();
-                ImGui::Combo("Weapon", &editingWeapon, weaponNames, 14);
+                ImGui::Combo(u8"Оружие", &editingWeapon, weaponNames, 14);
                 if ( editingWeapon < 0 ) editingWeapon = 0;
                 if ( editingWeapon > 13 ) editingWeapon = 13;
-                ImGui::Checkbox("Use for this weapon", &useWeapon[editingWeapon]);
-                ImGui::SliderFloat("Range", &range[editingWeapon], 2.0f, 400.0f, "%.1f m");
-                ImGui::SliderInt("Hold time", &targetTime[editingWeapon], 0, 5000, "%d ms");
-                ImGui::SliderInt("Miss chance", &missing[editingWeapon], 0, 100, "%d%%");
+                ImGui::Checkbox(u8"Использовать для этого оружия", &useWeapon[editingWeapon]);
+                ImGui::SliderFloat(u8"Дальность", &range[editingWeapon], 2.0f, 400.0f, u8"%.1f м");
+                ImGui::SliderInt(u8"Время удержания", &targetTime[editingWeapon], 0, 5000, u8"%d мс");
+                ImGui::SliderInt(u8"Вероятность отклонения", &missing[editingWeapon], 0, 100, "%d%%");
                 ImGui::Checkbox("WallShot", &wallshot[editingWeapon]);
-                ImGui::Checkbox("Short target", &shortTarget[editingWeapon]);
-                ImGui::Checkbox("Model rotation", &skinRot[editingWeapon]);
-                ImGui::Checkbox("Smooth camera rotation", &smothCam[editingWeapon]);
+                ImGui::Checkbox(u8"Короткая цель", &shortTarget[editingWeapon]);
+                ImGui::Checkbox(u8"Поворот модели", &skinRot[editingWeapon]);
+                ImGui::Checkbox(u8"Плавный поворот камеры", &smothCam[editingWeapon]);
                 ImGui::Checkbox("No recoil / No spread", &norecoil[editingWeapon]);
-                if ( selectedBone[editingWeapon] < 0 || selectedBone[editingWeapon] >= 9 ) selectedBone[editingWeapon] = 2;
-                ImGui::Text("Bone: %s", boneNames[selectedBone[editingWeapon]]);
-                if ( ImGui::Button("Select bone") ) activePage = 1;
+                ImGui::Text(u8"Костей выбрано: %d / %d", popBits(boneMask[editingWeapon]), BONE_COUNT);
+                if ( ImGui::Button(u8"Скелет CJ") ) activePage = 1;
                 ImGui::SameLine();
-                if ( ImGui::Button("Copy settings to all weapons") ) {
+                if ( ImGui::Button(u8"Скопировать настройки на всё оружие") ) {
                     for ( int i = 0; i < 14; ++i ) {
                         if ( i == editingWeapon ) continue;
                         range[i] = range[editingWeapon];
                         targetTime[i] = targetTime[editingWeapon];
-                        selectedBone[i] = selectedBone[editingWeapon];
+                        boneMask[i] = boneMask[editingWeapon];
                         wallshot[i] = wallshot[editingWeapon];
                         useWeapon[i] = useWeapon[editingWeapon];
                         shortTarget[i] = shortTarget[editingWeapon];
@@ -857,13 +922,13 @@ void SilentAim::initMenu() {
                 }
             }
             else {
-                ImGui::Text("Settings and diagnostics");
+                ImGui::Text(u8"Настройки и диагностика");
                 ImGui::Separator();
-                ImGui::Checkbox("Show notifications", &showNotif);
-                ImGui::Checkbox("Debug info", &debugAiming);
-                ImGui::SliderInt("Diagnostics level", &debugLevel, 0, 6);
-                ImGui::TextDisabled("Menu version: 1.0  |  RADMIR CRMP");
-                ImGui::TextDisabled("Changes apply immediately.");
+                ImGui::Checkbox(u8"Показывать уведомления", &showNotif);
+                ImGui::Checkbox(u8"Отладочная информация", &debugAiming);
+                ImGui::SliderInt(u8"Уровень диагностики", &debugLevel, 0, 6);
+                ImGui::TextDisabled(u8"Версия меню: 1.0  |  RADMIR CRMP");
+                ImGui::TextDisabled(u8"Изменения применяются сразу.");
             }
             ImGui::EndChild();
         }
