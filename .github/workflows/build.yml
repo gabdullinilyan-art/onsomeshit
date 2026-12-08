@@ -1,10 +1,11 @@
+
 name: Build ASI (32-bit)
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -12,43 +13,58 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+
     steps:
       - name: Checkout sources
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
-      - name: Install 32-bit MinGW toolchain
+      - name: Install MinGW 32-bit
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW32
           update: true
           install: >-
-            mingw-w64-i686-toolchain
+            mingw-w64-i686-gcc
             mingw-w64-i686-cmake
-            mingw-w64-i686-make
-            mingw-w64-i686-boost
+            make
             git
+
+      - name: Prepare CMake project
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/build-config"
+          cat > "$RUNNER_TEMP/build-config/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(SilentAimBuild LANGUAGES C CXX)
+
+          add_subdirectory("$ENV{GITHUB_WORKSPACE}/base" base)
+          add_subdirectory("$ENV{GITHUB_WORKSPACE}/llmo" llmo)
+          add_subdirectory("$ENV{GITHUB_WORKSPACE}/gtasa" gtasa)
+          add_subdirectory("$ENV{GITHUB_WORKSPACE}/FileMan" FileMan)
+          add_subdirectory("$ENV{GITHUB_WORKSPACE}/SilentAim" SilentAim)
+          EOF
 
       - name: Configure
         shell: msys2 {0}
-        run: cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DUPX=OFF -DALLOWRENAME=OFF
+        run: |
+          cmake -S "$RUNNER_TEMP/build-config" -B build \
+            -G "MinGW Makefiles" \
+            -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         shell: msys2 {0}
-        run: cmake --build build --config Release --parallel 2
+        run: cmake --build build --parallel 2
 
       - name: Collect ASI
-        shell: pwsh
+        shell: bash
         run: |
-          $asi = Get-ChildItem -Path . -Recurse -Filter *.asi | Where-Object { $_.FullName -notmatch '\\build\\' } | Select-Object -First 1
-          if (-not $asi) { throw 'Build finished but no .asi file was produced.' }
-          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          Copy-Item $asi.FullName artifacts/SilentAim.asi
+          mkdir -p output
+          find . -type f -name "*.asi" -not -path "./output/*" -exec cp {} output/ \;
+          test -n "$(find output -name '*.asi' -print -quit)"
 
       - name: Upload ASI artifact
         uses: actions/upload-artifact@v4
         with:
           name: SilentAim-ASI-win32
-          path: artifacts/SilentAim.asi
+          path: output/*.asi
           if-no-files-found: error
