@@ -83,7 +83,7 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DEXPORT_LIST=OFF \
-            -DCMAKE_CXX_FLAGS="-m32 -fpermissive -include cstdint -include cstring -include algorithm -include memory"
+            -DCMAKE_CXX_FLAGS="-m32 -fpermissive -include cstdint -include cstring -include algorithm -include memory -include string -include string_view -include stdexcept -include vector -include map -include functional -include sstream"
 
       - name: Build
         run: |
