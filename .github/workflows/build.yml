@@ -27,42 +27,50 @@ jobs:
             mingw-w64-i686-gcc
             mingw-w64-i686-cmake
             make
-            git
 
-      - name: Prepare CMake project
-        shell: bash
+      - name: Prepare project
+        shell: msys2 {0}
         run: |
-          mkdir -p "$RUNNER_TEMP/build-config"
-          cat > "$RUNNER_TEMP/build-config/CMakeLists.txt" <<'EOF'
+          cp CMakeLists.txt SilentAim/CMakeLists.txt
+          sed -i 's|../base/sys/SRSignal|../SRSignal|g' SilentAim/CMakeLists.txt
+          sed -i 's|../base/llmo/SRHookVtable|../SRHookVtable|g' SilentAim/CMakeLists.txt
+
+          cat > CMakeLists.txt <<'EOF'
           cmake_minimum_required(VERSION 3.16)
           project(SilentAimBuild LANGUAGES C CXX)
 
-          add_subdirectory("$ENV{GITHUB_WORKSPACE}/base" base)
-          add_subdirectory("$ENV{GITHUB_WORKSPACE}/llmo" llmo)
-          add_subdirectory("$ENV{GITHUB_WORKSPACE}/gtasa" gtasa)
-          add_subdirectory("$ENV{GITHUB_WORKSPACE}/FileMan" FileMan)
-          add_subdirectory("$ENV{GITHUB_WORKSPACE}/SilentAim" SilentAim)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+          add_subdirectory(base)
+          add_subdirectory(llmo)
+          add_subdirectory(gtasa)
+          add_subdirectory(FileMan)
+          add_subdirectory(SilentAim)
           EOF
 
       - name: Configure
         shell: msys2 {0}
         run: |
-          cmake -S "$RUNNER_TEMP/build-config" -B build \
-            -G "MinGW Makefiles" \
+          cmake -S . -B build \
+            -G "MSYS Makefiles" \
             -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         shell: msys2 {0}
-        run: cmake --build build --parallel 2
+        run: |
+          cmake --build build --parallel 2
 
       - name: Collect ASI
-        shell: bash
+        shell: msys2 {0}
         run: |
           mkdir -p output
-          find . -type f -name "*.asi" -not -path "./output/*" -exec cp {} output/ \;
+          find . -type f -name "*.asi" \
+            -not -path "./output/*" \
+            -exec cp {} output/ \;
           test -n "$(find output -name '*.asi' -print -quit)"
 
-      - name: Upload ASI artifact
+      - name: Upload ASI
         uses: actions/upload-artifact@v4
         with:
           name: SilentAim-ASI-win32
