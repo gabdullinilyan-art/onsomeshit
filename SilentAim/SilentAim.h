@@ -2,6 +2,11 @@
 #define SilentAim_H
 
 #include "loader/loader.h"
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <string>
+#include <vector>
 #include <gtasa.hpp>
 #include <sys/SRDescent.h>
 #include <cfileini.h>
