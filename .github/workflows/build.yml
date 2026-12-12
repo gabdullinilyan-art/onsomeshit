@@ -1,0 +1,54 @@
+name: Build ASI
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure CMake (Win32)
+        shell: cmd
+        run: |
+          set "VS_DEVCMD="
+          if exist "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" set "VS_DEVCMD=C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat"
+          if not defined VS_DEVCMD if exist "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat" set "VS_DEVCMD=C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat"
+          if not defined VS_DEVCMD if exist "C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\Tools\VsDevCmd.bat" set "VS_DEVCMD=C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\Tools\VsDevCmd.bat"
+          if not defined VS_DEVCMD (
+            echo Visual Studio 2022 VsDevCmd.bat not found
+            exit /b 1
+          )
+          call "%VS_DEVCMD%" -arch=x86 -host_arch=x64 || exit /b 1
+          cmake -B build -G "Visual Studio 17 2022" -A Win32 || exit /b 1
+
+      - name: Build Release
+        shell: cmd
+        run: |
+          set "VS_DEVCMD="
+          if exist "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" set "VS_DEVCMD=C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat"
+          if not defined VS_DEVCMD if exist "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat" set "VS_DEVCMD=C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat"
+          if not defined VS_DEVCMD if exist "C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\Tools\VsDevCmd.bat" set "VS_DEVCMD=C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\Tools\VsDevCmd.bat"
+          if not defined VS_DEVCMD (
+            echo Visual Studio 2022 VsDevCmd.bat not found
+            exit /b 1
+          )
+          call "%VS_DEVCMD%" -arch=x86 -host_arch=x64 || exit /b 1
+          cmake --build build --config Release --parallel || exit /b 1
+
+      - name: Upload ASI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: asi-plugin
+          path: |
+            build/**/*.asi
+            build/**/*.dll
