@@ -154,7 +154,7 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/ui)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/base/d3d9/imgui)
 
-file(GLOB UI_SOURCES CONFIGURE_DEPENDS
+file(GLOB_RECURSE UI_SOURCES CONFIGURE_DEPENDS
 	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.hpp"
@@ -180,9 +180,17 @@ ENDFOREACH()
 
 if(TARGET ui_lib)
 	if(TARGET SilentAim)
-		target_link_libraries(SilentAim PRIVATE ui_lib)
+		if(MINGW)
+			target_link_libraries(SilentAim PRIVATE -Wl,--whole-archive ui_lib -Wl,--no-whole-archive)
+		else()
+			target_link_libraries(SilentAim PRIVATE ui_lib)
+		endif()
 	endif()
 	if(TARGET ${PROJECT_NAME} AND NOT "${PROJECT_NAME}" STREQUAL "SilentAim")
-		target_link_libraries(${PROJECT_NAME} PRIVATE ui_lib)
+		if(MINGW)
+			target_link_libraries(${PROJECT_NAME} PRIVATE -Wl,--whole-archive ui_lib -Wl,--no-whole-archive)
+		else()
+			target_link_libraries(${PROJECT_NAME} PRIVATE ui_lib)
+		endif()
 	endif()
 endif()
