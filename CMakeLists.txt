@@ -1,188 +1,68 @@
-cmake_minimum_required(VERSION 3.12)
+name: Build ASI (32-bit)
 
-MACRO(SUBDIRLIST result curdir)
-	FILE(GLOB children RELATIVE ${curdir} ${curdir}/*)
-	SET(dirlist "")
-	FOREACH(child ${children})
-	IF(IS_DIRECTORY "${curdir}/${child}")
-		IF(EXISTS "${curdir}/${child}/CMakeLists.txt")
-			LIST(APPEND dirlist ${child})
-		ENDIF()
-	ENDIF()
-	ENDFOREACH()
-	SET(${result} ${dirlist})
-ENDMACRO()
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+  workflow_dispatch:
 
-function(patch_missing_std_headers root_dir)
-	if(NOT EXISTS "${root_dir}")
-		return()
-	endif()
-	file(GLOB_RECURSE _SRC_FILES CONFIGURE_DEPENDS
-		"${root_dir}/*.h"
-		"${root_dir}/*.hpp"
-		"${root_dir}/*.cpp"
-	)
-	foreach(_F IN LISTS _SRC_FILES)
-		string(REPLACE "\\" "/" _F_NORM "${_F}")
-		string(FIND "${_F_NORM}" "/imgui/" _IS_IMGUI)
-		if(NOT _IS_IMGUI EQUAL -1)
-			continue()
-		endif()
+permissions:
+  contents: read
 
-		file(READ "${_F}" _SRC)
-		set(_PREFIX "")
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-		string(FIND "${_SRC}" "uint8_t" _U8)
-		string(FIND "${_SRC}" "uint16_t" _U16)
-		string(FIND "${_SRC}" "uint32_t" _U32)
-		string(FIND "${_SRC}" "uint64_t" _U64)
-		string(FIND "${_SRC}" "int16_t" _I16)
-		string(FIND "${_SRC}" "int32_t" _I32)
-		if(NOT _U8 EQUAL -1 OR NOT _U16 EQUAL -1 OR NOT _U32 EQUAL -1 OR NOT _U64 EQUAL -1 OR NOT _I16 EQUAL -1 OR NOT _I32 EQUAL -1)
-			string(FIND "${_SRC}" "#include <cstdint>" _HAS_CSTDINT)
-			if(_HAS_CSTDINT EQUAL -1)
-				set(_PREFIX "${_PREFIX}#include <cstdint>\n")
-			endif()
-		endif()
+      - name: Install 32-bit MinGW toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: true
+          install: >-
+            mingw-w64-i686-toolchain
+            mingw-w64-i686-cmake
+            mingw-w64-i686-ninja
+            git
 
-		string(FIND "${_SRC}" "std::string" _S_STR)
-		if(NOT _S_STR EQUAL -1)
-			string(FIND "${_SRC}" "#include <string>" _HAS_STR)
-			if(_HAS_STR EQUAL -1)
-				set(_PREFIX "${_PREFIX}#include <string>\n")
-			endif()
-		endif()
+      - name: Configure
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build -G "Ninja" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_C_COMPILER=/mingw32/bin/gcc.exe \
+            -DCMAKE_CXX_COMPILER=/mingw32/bin/g++.exe \
+            -DCMAKE_MAKE_PROGRAM=/mingw32/bin/ninja.exe \
+            -DUPX=OFF -DALLOWRENAME=OFF
 
-		string(FIND "${_SRC}" "std::string_view" _S_SV)
-		if(NOT _S_SV EQUAL -1)
-			string(FIND "${_SRC}" "#include <string_view>" _HAS_SV)
-			if(_HAS_SV EQUAL -1)
-				set(_PREFIX "${_PREFIX}#include <string_view>\n")
-			endif()
-		endif()
+      - name: Build
+        shell: msys2 {0}
+        run: cmake --build build --config Release --parallel 2
 
-		string(FIND "${_SRC}" "std::make_unique" _S_MU)
-		string(FIND "${_SRC}" "std::unique_ptr" _S_UP)
-		string(FIND "${_SRC}" "std::shared_ptr" _S_SP)
-		if(NOT _S_MU EQUAL -1 OR NOT _S_UP EQUAL -1 OR NOT _S_SP EQUAL -1)
-			string(FIND "${_SRC}" "#include <memory>" _HAS_MEM)
-			if(_HAS_MEM EQUAL -1)
-				set(_PREFIX "${_PREFIX}#include <memory>\n")
-			endif()
-		endif()
+      - name: Collect ASI
+        shell: pwsh
+        run: |
+          Write-Host "=== Produced binaries in build ==="
+          Get-ChildItem -Path build -Recurse -Include *.asi,*.dll,*.exe,*.a | Select-Object FullName, Length | Format-Table -AutoSize
+          $bin = Get-ChildItem -Path . -Recurse -Filter *.asi | Where-Object { $_.FullName -notmatch '\\artifacts\\' } | Select-Object -First 1
+          if (-not $bin) {
+            $bin = Get-ChildItem -Path build -Recurse -Filter *.dll |
+              Where-Object { $_.Name -notmatch '^(lib|Qt|SDL|glfw|imgui|d3d)' } |
+              Sort-Object Length -Descending |
+              Select-Object -First 1
+          }
+          if (-not $bin) { throw 'Build finished but no .asi or .dll file was produced.' }
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          Copy-Item $bin.FullName artifacts/SilentAim.asi -Force
 
-		string(FIND "${_SRC}" "std::runtime_error" _S_RE)
-		if(NOT _S_RE EQUAL -1)
-			string(FIND "${_SRC}" "#include <stdexcept>" _HAS_SE)
-			if(_HAS_SE EQUAL -1)
-				set(_PREFIX "${_PREFIX}#include <stdexcept>\n")
-			endif()
-		endif()
-
-		string(FIND "${_SRC}" "std::deque" _S_DQ)
-		if(NOT _S_DQ EQUAL -1)
-			string(FIND "${_SRC}" "#include <deque>" _HAS_DQ)
-			if(_HAS_DQ EQUAL -1)
-				set(_PREFIX "${_PREFIX}#include <deque>\n")
-			endif()
-		endif()
-
-		string(FIND "${_SRC}" "std::pair" _S_PR)
-		if(NOT _S_PR EQUAL -1)
-			string(FIND "${_SRC}" "#include <utility>" _HAS_UT)
-			if(_HAS_UT EQUAL -1)
-				set(_PREFIX "${_PREFIX}#include <utility>\n")
-			endif()
-		endif()
-
-		if(NOT "${_PREFIX}" STREQUAL "")
-			file(WRITE "${_F}" "${_PREFIX}${_SRC}")
-		endif()
-	endforeach()
-endfunction()
-
-get_filename_component(PROJECT_NAME ${CMAKE_SOURCE_DIR} NAME)
-project(${PROJECT_NAME} LANGUAGES CXX)
-
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/base")
-	execute_process(COMMAND git clone https://gitlab.com/prime-hack/samp/plugins/templates/AsiBase --branch thin base WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-endif()
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/gtasa")
-	execute_process(COMMAND git clone https://gitlab.com/prime-hack/samp/plugins/templates/gtasa gtasa WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-endif()
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/SRHookVtable")
-	execute_process(COMMAND git clone https://gitlab.com/SR_team/SRHookVtable SRHookVtable WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-endif()
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/SRSignal")
-	execute_process(COMMAND git clone https://gitlab.com/SR_team/SRSignal SRSignal WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-endif()
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/llmo")
-	execute_process(COMMAND git clone https://gitlab.com/SR_team/llmo llmo WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-endif()
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/FileMan")
-	execute_process(COMMAND git clone --recursive https://gitlab.com/SR_team/FileMan FileMan WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-endif()
-
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/base")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/gtasa")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/SRHookVtable")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/SRSignal")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/llmo")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/FileMan")
-
-set(Boost_USE_STATIC_LIBS ON)
-set(Boost_USE_MULTITHREADED ON)
-set(Boost_USE_STATIC_RUNTIME ON)
-find_package(Boost 1.60.0 COMPONENTS coroutine)
-if(Boost_FOUND)
-	ADD_DEFINITIONS(-DWITH_BOOST_CORO=1)
-	include_directories(${Boost_INCLUDE_DIRS})
-endif(Boost_FOUND)
-
-if ("$ENV{DXSDK_DIR}" STREQUAL "")
-	if (WIN32)
-		message("Please install DirectX SDK before compiling this project")
-	endif()
-else()
-	message("Detect DirectX SDK at \"$ENV{DXSDK_DIR}\"")
-	include_directories("$ENV{DXSDK_DIR}/Include")
-	link_directories("$ENV{DXSDK_DIR}/Lib/x86")
-	ADD_DEFINITIONS(-DDXSDK_FOR_VS=1)
-endif()
-
-include_directories(${CMAKE_CURRENT_SOURCE_DIR})
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/ui)
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/base/d3d9/imgui)
-
-file(GLOB UI_SOURCES CONFIGURE_DEPENDS
-	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.hpp"
-)
-if(UI_SOURCES)
-	add_library(ui_lib STATIC ${UI_SOURCES})
-	target_include_directories(ui_lib PUBLIC
-		"${CMAKE_CURRENT_SOURCE_DIR}"
-		"${CMAKE_CURRENT_SOURCE_DIR}/ui"
-		"${CMAKE_CURRENT_SOURCE_DIR}/base/d3d9/imgui"
-	)
-	if(MSVC)
-		target_compile_options(ui_lib PRIVATE /EHsc)
-	endif()
-endif()
-
-SUBDIRLIST(SUBDIRS ${CMAKE_CURRENT_SOURCE_DIR})
-include_directories(${SUBDIRS})
-FOREACH(subdir ${SUBDIRS})
-	ADD_SUBDIRECTORY(${subdir})
-	message("Including \"${subdir}\"")
-ENDFOREACH()
-
-if(TARGET ui_lib)
-	if(TARGET SilentAim)
-		target_link_libraries(SilentAim PRIVATE ui_lib)
-	endif()
-	if(TARGET ${PROJECT_NAME} AND NOT "${PROJECT_NAME}" STREQUAL "SilentAim")
-		target_link_libraries(${PROJECT_NAME} PRIVATE ui_lib)
-	endif()
-endif()
+      - name: Upload ASI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilentAim-ASI-win32
+          path: artifacts/SilentAim.asi
+          if-no-files-found: error
