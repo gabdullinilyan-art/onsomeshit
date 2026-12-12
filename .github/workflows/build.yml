@@ -2,7 +2,7 @@ name: Build ASI (32-bit)
 
 on:
   push:
-    branches: [main, master]
+    branches: [ "**" ]
   pull_request:
   workflow_dispatch:
 
@@ -41,7 +41,7 @@ jobs:
       - name: Collect ASI
         shell: pwsh
         run: |
-          $asi = Get-ChildItem -Path . -Recurse -Filter *.asi | Where-Object { $_.FullName -notmatch '\\build\\' } | Select-Object -First 1
+          $asi = Get-ChildItem -Path . -Recurse -Filter *.asi | Where-Object { $_.FullName -notmatch '\\artifacts\\' } | Select-Object -First 1
           if (-not $asi) { throw 'Build finished but no .asi file was produced.' }
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           Copy-Item $asi.FullName artifacts/SilentAim.asi
