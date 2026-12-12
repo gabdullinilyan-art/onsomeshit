@@ -47,10 +47,17 @@ jobs:
       - name: Collect ASI
         shell: pwsh
         run: |
-          $asi = Get-ChildItem -Path . -Recurse -Filter *.asi | Where-Object { $_.FullName -notmatch '\\artifacts\\' } | Select-Object -First 1
-          if (-not $asi) { throw 'Build finished but no .asi file was produced.' }
+          Get-ChildItem -Path build -Recurse -Include *.asi,*.dll | Select-Object FullName, Length | Format-Table -AutoSize
+          $bin = Get-ChildItem -Path . -Recurse -Filter *.asi | Where-Object { $_.FullName -notmatch '\\artifacts\\' } | Select-Object -First 1
+          if (-not $bin) {
+            $bin = Get-ChildItem -Path build -Recurse -Filter *.dll |
+              Where-Object { $_.Name -notmatch '^(lib|Qt|SDL|glfw|imgui|d3d)' } |
+              Sort-Object Length -Descending |
+              Select-Object -First 1
+          }
+          if (-not $bin) { throw 'Build finished but no .asi or .dll file was produced.' }
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          Copy-Item $asi.FullName artifacts/SilentAim.asi
+          Copy-Item $bin.FullName artifacts/SilentAim.asi -Force
 
       - name: Upload ASI artifact
         uses: actions/upload-artifact@v4
