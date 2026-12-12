@@ -1,4 +1,4 @@
-name: Build ASI & ZIP (32-bit)
+name: Build ASI & ZIP Main (32-bit)
 
 on:
   push:
@@ -44,40 +44,27 @@ jobs:
         shell: msys2 {0}
         run: cmake --build build --config Release --parallel 2
 
-      - name: Package ZIP
+      - name: Zip entire main
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path staging/main, dist | Out-Null
 
-          $asi = Get-ChildItem -Path . -Recurse -Filter *.asi |
-            Where-Object { $_.FullName -notmatch '\\(dist|artifacts|build)\\' } |
-            Select-Object -First 1
-
-          if (-not $asi) {
-            $asi = Get-ChildItem -Path build -Recurse -Filter *.asi | Select-Object -First 1
+          Get-ChildItem -Path . -Force | Where-Object {
+            $_.Name -notin @('.git', 'build', 'dist', 'artifacts', 'staging')
+          } | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination "staging/main/$($_.Name)" -Recurse -Force
           }
 
-          if (-not $asi) {
-            $dll = Get-ChildItem -Path . -Recurse -Filter *.dll |
-              Where-Object { $_.FullName -notmatch '\\(dist|artifacts|build)\\' -and $_.Name -notmatch '^(lib|Qt|SDL|glfw|imgui|d3d)' } |
-              Sort-Object Length -Descending |
-              Select-Object -First 1
-            if ($dll) {
-              Copy-Item $dll.FullName "dist/SilentAim.asi" -Force
-            }
-          } else {
-            Copy-Item $asi.FullName "dist/SilentAim.asi" -Force
+          $asi = Get-ChildItem -Path build -Recurse -Filter *.asi | Select-Object -First 1
+          if ($asi) {
+            Copy-Item -Path $asi.FullName -Destination "staging/main/SilentAim.asi" -Force
           }
 
-          if (-not (Test-Path "dist/SilentAim.asi")) {
-            throw "Ни один .asi или .dll не собран — упаковывать нечего."
-          }
-
-          Compress-Archive -Path "dist/*" -DestinationPath "SilentAim-win32.zip" -Force
+          Compress-Archive -Path "staging/main/*" -DestinationPath "dist/main-archive.zip" -Force
 
       - name: Upload ZIP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SilentAim-win32-zip
-          path: SilentAim-win32.zip
+          name: main-archive-zip
+          path: dist/main-archive.zip
           if-no-files-found: error
