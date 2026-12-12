@@ -1,17 +1,11 @@
 cmake_minimum_required(VERSION 3.12)
 
-MACRO(SUBDIRLIST result curdir)
-	FILE(GLOB children RELATIVE ${curdir}${curdir}/*)
-	SET(dirlist "")
-	FOREACH(child ${children})
-	IF(IS_DIRECTORY "${curdir}/${child}")
-		IF(EXISTS "${curdir}/${child}/CMakeLists.txt")
-			LIST(APPEND dirlist ${child})
-		ENDIF()
-	ENDIF()
-	ENDFOREACH()
-	SET(${result}${dirlist})
-ENDMACRO()
+get_filename_component(ROOT_PROJECT_NAME "${CMAKE_SOURCE_DIR}" NAME)
+project("${ROOT_PROJECT_NAME}" LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 function(patch_missing_std_headers root_dir)
 	if(NOT EXISTS "${root_dir}")
@@ -101,28 +95,118 @@ function(patch_missing_std_headers root_dir)
 	endforeach()
 endfunction()
 
-get_filename_component(ROOT_PROJECT_NAME ${CMAKE_SOURCE_DIR} NAME)
-project(${ROOT_PROJECT_NAME} LANGUAGES CXX)
-
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/base")
-	execute_process(COMMAND git clone https://gitlab.com/prime-hack/samp/plugins/templates/AsiBase --branch thin base WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+	execute_process(COMMAND git clone https://gitlab.com/prime-hack/samp/plugins/templates/AsiBase --branch thin base WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/gtasa")
-	execute_process(COMMAND git clone https://gitlab.com/prime-hack/samp/plugins/templates/gtasa gtasa WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+	execute_process(COMMAND git clone https://gitlab.com/prime-hack/samp/plugins/templates/gtasa gtasa WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/SRHookVtable")
-	execute_process(COMMAND git clone https://gitlab.com/SR_team/SRHookVtable SRHookVtable WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+	execute_process(COMMAND git clone https://gitlab.com/SR_team/SRHookVtable SRHookVtable WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/SRSignal")
-	execute_process(COMMAND git clone https://gitlab.com/SR_team/SRSignal SRSignal WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+	execute_process(COMMAND git clone https://gitlab.com/SR_team/SRSignal SRSignal WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/llmo")
-	execute_process(COMMAND git clone https://gitlab.com/SR_team/llmo llmo WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+	execute_process(COMMAND git clone https://gitlab.com/SR_team/llmo llmo WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/FileMan")
-	execute_process(COMMAND git clone --recursive https://gitlab.com/SR_team/FileMan FileMan WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+	execute_process(COMMAND git clone --recursive https://gitlab.com/SR_team/FileMan FileMan WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
 
 patch_missing_std_headers("${CMAKE_SOURCE_DIR}/base")
 patch_missing_std_headers("${CMAKE_SOURCE_DIR}/gtasa")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/SRHook
+patch_missing_std_headers("${CMAKE_SOURCE_DIR}/SRHookVtable")
+patch_missing_std_headers("${CMAKE_SOURCE_DIR}/SRSignal")
+patch_missing_std_headers("${CMAKE_SOURCE_DIR}/llmo")
+patch_missing_std_headers("${CMAKE_SOURCE_DIR}/FileMan")
+patch_missing_std_headers("${CMAKE_SOURCE_DIR}/ui")
+patch_missing_std_headers("${CMAKE_SOURCE_DIR}/SilentAim")
+
+if(NOT "$ENV{DXSDK_DIR}" STREQUAL "")
+	include_directories("$ENV{DXSDK_DIR}/Include")
+	link_directories("$ENV{DXSDK_DIR}/Lib/x86")
+	add_definitions(-DDXSDK_FOR_VS=1)
+endif()
+
+set(_COMMON_INCLUDES
+	"${CMAKE_SOURCE_DIR}"
+	"${CMAKE_SOURCE_DIR}/base"
+	"${CMAKE_SOURCE_DIR}/base/d3d9"
+	"${CMAKE_SOURCE_DIR}/base/d3d9/imgui"
+	"${CMAKE_SOURCE_DIR}/base/sys"
+	"${CMAKE_SOURCE_DIR}/gtasa"
+	"${CMAKE_SOURCE_DIR}/SRHookVtable"
+	"${CMAKE_SOURCE_DIR}/SRSignal"
+	"${CMAKE_SOURCE_DIR}/llmo"
+	"${CMAKE_SOURCE_DIR}/FileMan"
+	"${CMAKE_SOURCE_DIR}/ui"
+	"${CMAKE_SOURCE_DIR}/SilentAim"
+)
+if(EXISTS "${CMAKE_SOURCE_DIR}/SilentAim/loader")
+	list(APPEND _COMMON_INCLUDES "${CMAKE_SOURCE_DIR}/SilentAim/loader")
+endif()
+include_directories(${_COMMON_INCLUDES})
+
+foreach(_DEP IN ITEMS base gtasa SRSignal llmo FileMan)
+	if(EXISTS "${CMAKE_SOURCE_DIR}/${_DEP}/CMakeLists.txt")
+		add_subdirectory("${CMAKE_SOURCE_DIR}/${_DEP}")
+	endif()
+endforeach()
+
+file(GLOB_RECURSE UI_SOURCES CONFIGURE_DEPENDS
+	"${CMAKE_SOURCE_DIR}/ui/*.cpp"
+	"${CMAKE_SOURCE_DIR}/ui/*.h"
+	"${CMAKE_SOURCE_DIR}/ui/*.hpp"
+)
+if(UI_SOURCES)
+	add_library(ui_lib STATIC ${UI_SOURCES})
+	target_include_directories(ui_lib PUBLIC ${_COMMON_INCLUDES})
+	if(MINGW)
+		target_compile_options(ui_lib PRIVATE -ffunction-sections -fexec-charset=CP1251 -pipe -w)
+	elseif(MSVC)
+		target_compile_options(ui_lib PRIVATE /EHsc)
+	endif()
+endif()
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/SilentAim")
+	file(GLOB_RECURSE SILENTAIM_SOURCES CONFIGURE_DEPENDS
+		"${CMAKE_SOURCE_DIR}/SilentAim/*.cpp"
+		"${CMAKE_SOURCE_DIR}/SilentAim/*.h"
+		"${CMAKE_SOURCE_DIR}/SilentAim/*.hpp"
+	)
+	if(SILENTAIM_SOURCES)
+		add_library(SilentAim SHARED ${SILENTAIM_SOURCES})
+		set_target_properties(SilentAim PROPERTIES
+			PREFIX ""
+			SUFFIX ".asi"
+			CXX_STANDARD 17
+			CXX_STANDARD_REQUIRED YES
+			CXX_EXTENSIONS NO
+		)
+		if(MINGW)
+			target_compile_options(SilentAim PRIVATE -ffunction-sections -fexec-charset=CP1251 -pipe -w)
+			target_link_options(SilentAim PRIVATE -Wl,--gc-sections -ffast-math)
+		endif()
+
+		set(_SA_LIBS "")
+		foreach(_T IN ITEMS AsiBase llmo gtasa FileMan)
+			if(TARGET ${_T})
+				list(APPEND _SA_LIBS ${_T})
+			endif()
+		endforeach()
+		if(_SA_LIBS)
+			target_link_libraries(SilentAim PRIVATE ${_SA_LIBS})
+		endif()
+		if(TARGET ui_lib)
+			if(MINGW)
+				target_link_libraries(SilentAim PRIVATE -Wl,--whole-archive ui_lib -Wl,--no-whole-archive)
+			else()
+				target_link_libraries(SilentAim PRIVATE ui_lib)
+			endif()
+		endif()
+		if(MINGW)
+			target_link_libraries(SilentAim PRIVATE crypto wininet iphlpapi ws2_32 crypt32)
+		endif()
+	endif()
+endif()
