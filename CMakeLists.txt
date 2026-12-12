@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.12)
 
 MACRO(SUBDIRLIST result curdir)
-	FILE(GLOB children RELATIVE ${curdir} ${curdir}/*)
+	FILE(GLOB children RELATIVE ${curdir}${curdir}/*)
 	SET(dirlist "")
 	FOREACH(child ${children})
 	IF(IS_DIRECTORY "${curdir}/${child}")
@@ -10,7 +10,7 @@ MACRO(SUBDIRLIST result curdir)
 		ENDIF()
 	ENDIF()
 	ENDFOREACH()
-	SET(${result} ${dirlist})
+	SET(${result}${dirlist})
 ENDMACRO()
 
 function(patch_missing_std_headers root_dir)
@@ -101,8 +101,8 @@ function(patch_missing_std_headers root_dir)
 	endforeach()
 endfunction()
 
-get_filename_component(PROJECT_NAME ${CMAKE_SOURCE_DIR} NAME)
-project(${PROJECT_NAME} LANGUAGES CXX)
+get_filename_component(ROOT_PROJECT_NAME ${CMAKE_SOURCE_DIR} NAME)
+project(${ROOT_PROJECT_NAME} LANGUAGES CXX)
 
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/base")
 	execute_process(COMMAND git clone https://gitlab.com/prime-hack/samp/plugins/templates/AsiBase --branch thin base WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -125,72 +125,4 @@ endif()
 
 patch_missing_std_headers("${CMAKE_SOURCE_DIR}/base")
 patch_missing_std_headers("${CMAKE_SOURCE_DIR}/gtasa")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/SRHookVtable")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/SRSignal")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/llmo")
-patch_missing_std_headers("${CMAKE_SOURCE_DIR}/FileMan")
-
-set(Boost_USE_STATIC_LIBS ON)
-set(Boost_USE_MULTITHREADED ON)
-set(Boost_USE_STATIC_RUNTIME ON)
-find_package(Boost 1.60.0 COMPONENTS coroutine)
-if(Boost_FOUND)
-	ADD_DEFINITIONS(-DWITH_BOOST_CORO=1)
-	include_directories(${Boost_INCLUDE_DIRS})
-endif(Boost_FOUND)
-
-if ("$ENV{DXSDK_DIR}" STREQUAL "")
-	if (WIN32)
-		message("Please install DirectX SDK before compiling this project")
-	endif()
-else()
-	message("Detect DirectX SDK at \"$ENV{DXSDK_DIR}\"")
-	include_directories("$ENV{DXSDK_DIR}/Include")
-	link_directories("$ENV{DXSDK_DIR}/Lib/x86")
-	ADD_DEFINITIONS(-DDXSDK_FOR_VS=1)
-endif()
-
-include_directories(${CMAKE_CURRENT_SOURCE_DIR})
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/ui)
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/base/d3d9/imgui)
-
-file(GLOB_RECURSE UI_SOURCES CONFIGURE_DEPENDS
-	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.h"
-	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.hpp"
-)
-if(UI_SOURCES)
-	add_library(ui_lib STATIC ${UI_SOURCES})
-	target_include_directories(ui_lib PUBLIC
-		"${CMAKE_CURRENT_SOURCE_DIR}"
-		"${CMAKE_CURRENT_SOURCE_DIR}/ui"
-		"${CMAKE_CURRENT_SOURCE_DIR}/base/d3d9/imgui"
-	)
-	if(MSVC)
-		target_compile_options(ui_lib PRIVATE /EHsc)
-	endif()
-endif()
-
-SUBDIRLIST(SUBDIRS ${CMAKE_CURRENT_SOURCE_DIR})
-include_directories(${SUBDIRS})
-FOREACH(subdir ${SUBDIRS})
-	ADD_SUBDIRECTORY(${subdir})
-	message("Including \"${subdir}\"")
-ENDFOREACH()
-
-if(TARGET ui_lib)
-	if(TARGET SilentAim)
-		if(MINGW)
-			target_link_libraries(SilentAim PRIVATE -Wl,--whole-archive ui_lib -Wl,--no-whole-archive)
-		else()
-			target_link_libraries(SilentAim PRIVATE ui_lib)
-		endif()
-	endif()
-	if(TARGET ${PROJECT_NAME} AND NOT "${PROJECT_NAME}" STREQUAL "SilentAim")
-		if(MINGW)
-			target_link_libraries(${PROJECT_NAME} PRIVATE -Wl,--whole-archive ui_lib -Wl,--no-whole-archive)
-		else()
-			target_link_libraries(${PROJECT_NAME} PRIVATE ui_lib)
-		endif()
-	endif()
-endif()
+patch_missing_std_headers("${CMAKE_SOURCE_DIR}/SRHook
