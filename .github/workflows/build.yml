@@ -34,6 +34,7 @@ jobs:
         run: |
           cmake -S . -B build -G "Ninja" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_C_COMPILER=/mingw32/bin/gcc.exe \
             -DCMAKE_CXX_COMPILER=/mingw32/bin/g++.exe \
             -DCMAKE_MAKE_PROGRAM=/mingw32/bin/ninja.exe \
@@ -41,14 +42,7 @@ jobs:
 
       - name: Build
         shell: msys2 {0}
-        run: |
-          cmake -S . -B build -G "Ninja" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=/mingw32/bin/gcc.exe \
-            -DCMAKE_CXX_COMPILER=/mingw32/bin/g++.exe \
-            -DCMAKE_MAKE_PROGRAM=/mingw32/bin/ninja.exe \
-            -DUPX=OFF -DALLOWRENAME=OFF
-          cmake --build build --config Release --parallel 2
+        run: cmake --build build --config Release --parallel 2
 
       - name: Collect ASI
         shell: pwsh
