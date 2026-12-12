@@ -1,3 +1,5 @@
+#include <string>
+#include <string_view>
 #include "loader.h"
 #include "../SilentAim.h"
 #include <d3d9/proxydirectx.h>
@@ -44,7 +46,17 @@ CALLHOOK GameLoop() {
 
 	init_ImGui_events();
 	g_class.events = SREvents::Instance();
-	pSilentAim	   = new SilentAim();
+
+	// Initialize the custom menu only after the DirectX/ImGui context exists.
+	ui::Menu *menuUi = ui::Menu::Instance();
+	if ( menuUi ) {
+		menuUi->setup();
+		g_class.DirectX->onImGuiDraw += [menuUi]() {
+			menuUi->render();
+		};
+	}
+
+	pSilentAim = new SilentAim();
 }
 
 BOOL APIENTRY DllMain( HMODULE hModule, DWORD dwReasonForCall, LPVOID ) {
@@ -89,4 +101,3 @@ BOOL APIENTRY DllMain( HMODULE hModule, DWORD dwReasonForCall, LPVOID ) {
 int MessageBox( std::string_view text, std::string_view title, UINT type ) {
 	return MessageBoxA( g_vars.hwnd, text.data(), title.data(), type );
 }
-
