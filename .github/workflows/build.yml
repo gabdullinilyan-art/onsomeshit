@@ -27,11 +27,16 @@ jobs:
             mingw-w64-i686-toolchain
             mingw-w64-i686-cmake
             mingw-w64-i686-ninja
+            mingw-w64-i686-openssl
             git
 
       - name: Configure
         shell: msys2 {0}
         run: |
+          echo "=== Top-level entries ==="
+          ls -la
+          echo "=== CMakeLists.txt files ==="
+          find . -maxdepth 3 -name "CMakeLists.txt" -not -path "./build/*" -not -path "./.git/*"
           cmake -S . -B build -G "Ninja" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
@@ -49,13 +54,9 @@ jobs:
         run: |
           Write-Host "=== Produced binaries in build ==="
           Get-ChildItem -Path build -Recurse -Include *.asi,*.dll,*.exe,*.a | Select-Object FullName, Length | Format-Table -AutoSize
-          $bin = Get-ChildItem -Path . -Recurse -Filter *.asi | Where-Object { $_.FullName -notmatch '\\artifacts\\' } | Select-Object -First 1
-          if (-not $bin) {
-            $bin = Get-ChildItem -Path build -Recurse -Filter *.dll |
-              Where-Object { $_.Name -notmatch '^(lib|Qt|SDL|glfw|imgui|d3d)' } |
-              Sort-Object Length -Descending |
-              Select-Object -First 1
-          }
+          $bin = Get-ChildItem -Path . -Recurse -Include *.asi,*.dll |
+            Where-Object { $_.FullName -notmatch '\\artifacts\\' -and $_.FullName -notmatch '\\\.git\\' -and $_.Name -notmatch '^(lib|Qt|SDL|glfw|imgui|d3d)' } |
+            Select-Object -First 1
           if (-not $bin) { throw 'Build finished but no .asi or .dll file was produced.' }
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           Copy-Item $bin.FullName artifacts/SilentAim.asi -Force
