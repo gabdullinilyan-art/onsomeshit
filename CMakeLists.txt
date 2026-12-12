@@ -59,7 +59,6 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/ui)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/base/d3d9/imgui)
 
-# Собираем модуль ui (Menu.cpp, Widgets.cpp и заголовки из ui/)
 file(GLOB UI_SOURCES CONFIGURE_DEPENDS
 	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/ui/*.h"
@@ -82,11 +81,13 @@ include_directories(${SUBDIRS})
 FOREACH(subdir ${SUBDIRS})
 	ADD_SUBDIRECTORY(${subdir})
 	message("Including \"${subdir}\"")
-	if(TARGET ui_lib AND TARGET ${subdir})
-		target_link_libraries(${subdir} PRIVATE ui_lib)
-	endif()
 ENDFOREACH()
 
-if(TARGET ui_lib AND TARGET ${PROJECT_NAME})
-	target_link_libraries(${PROJECT_NAME} PRIVATE ui_lib)
+if(TARGET ui_lib)
+	if(TARGET SilentAim)
+		target_link_libraries(SilentAim PRIVATE ui_lib)
+	endif()
+	if(TARGET ${PROJECT_NAME} AND NOT "${PROJECT_NAME}" STREQUAL "SilentAim")
+		target_link_libraries(${PROJECT_NAME} PRIVATE ui_lib)
+	endif()
 endif()
