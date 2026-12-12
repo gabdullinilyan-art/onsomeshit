@@ -26,16 +26,29 @@ jobs:
           install: >-
             mingw-w64-i686-toolchain
             mingw-w64-i686-cmake
-            make
+            mingw-w64-i686-ninja
             git
 
       - name: Configure
         shell: msys2 {0}
-        run: cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DUPX=OFF -DALLOWRENAME=OFF
+        run: |
+          cmake -S . -B build -G "Ninja" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=/mingw32/bin/gcc.exe \
+            -DCMAKE_CXX_COMPILER=/mingw32/bin/g++.exe \
+            -DCMAKE_MAKE_PROGRAM=/mingw32/bin/ninja.exe \
+            -DUPX=OFF -DALLOWRENAME=OFF
 
       - name: Build
         shell: msys2 {0}
-        run: cmake --build build --config Release --parallel 2
+        run: |
+          cmake -S . -B build -G "Ninja" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=/mingw32/bin/gcc.exe \
+            -DCMAKE_CXX_COMPILER=/mingw32/bin/g++.exe \
+            -DCMAKE_MAKE_PROGRAM=/mingw32/bin/ninja.exe \
+            -DUPX=OFF -DALLOWRENAME=OFF
+          cmake --build build --config Release --parallel 2
 
       - name: Collect ASI
         shell: pwsh
