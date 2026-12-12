@@ -47,7 +47,8 @@ jobs:
       - name: Collect ASI
         shell: pwsh
         run: |
-          Get-ChildItem -Path build -Recurse -Include *.asi,*.dll | Select-Object FullName, Length | Format-Table -AutoSize
+          Write-Host "=== Produced binaries in build ==="
+          Get-ChildItem -Path build -Recurse -Include *.asi,*.dll,*.exe,*.a | Select-Object FullName, Length | Format-Table -AutoSize
           $bin = Get-ChildItem -Path . -Recurse -Filter *.asi | Where-Object { $_.FullName -notmatch '\\artifacts\\' } | Select-Object -First 1
           if (-not $bin) {
             $bin = Get-ChildItem -Path build -Recurse -Filter *.dll |
