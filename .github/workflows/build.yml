@@ -1,9 +1,8 @@
-name: Build ASI (32-bit)
+name: Build ASI & ZIP (32-bit)
 
 on:
   push:
-    branches: [ "**" ]
-  pull_request:
+    branches: [ "main" ]
   workflow_dispatch:
 
 permissions:
@@ -33,10 +32,6 @@ jobs:
       - name: Configure
         shell: msys2 {0}
         run: |
-          echo "=== Top-level entries ==="
-          ls -la
-          echo "=== CMakeLists.txt files ==="
-          find . -maxdepth 3 -name "CMakeLists.txt" -not -path "./build/*" -not -path "./.git/*"
           cmake -S . -B build -G "Ninja" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
@@ -49,21 +44,40 @@ jobs:
         shell: msys2 {0}
         run: cmake --build build --config Release --parallel 2
 
-      - name: Collect ASI
+      - name: Package ZIP
         shell: pwsh
         run: |
-          Write-Host "=== Produced binaries in build ==="
-          Get-ChildItem -Path build -Recurse -Include *.asi,*.dll,*.exe,*.a | Select-Object FullName, Length | Format-Table -AutoSize
-          $bin = Get-ChildItem -Path . -Recurse -Include *.asi,*.dll |
-            Where-Object { $_.FullName -notmatch '\\artifacts\\' -and $_.FullName -notmatch '\\\.git\\' -and $_.Name -notmatch '^(lib|Qt|SDL|glfw|imgui|d3d)' } |
-            Select-Object -First 1
-          if (-not $bin) { throw 'Build finished but no .asi or .dll file was produced.' }
-          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          Copy-Item $bin.FullName artifacts/SilentAim.asi -Force
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
 
-      - name: Upload ASI artifact
+          $asi = Get-ChildItem -Path . -Recurse -Filter *.asi |
+            Where-Object { $_.FullName -notmatch '\\(dist|artifacts|build)\\' } |
+            Select-Object -First 1
+
+          if (-not $asi) {
+            $asi = Get-ChildItem -Path build -Recurse -Filter *.asi | Select-Object -First 1
+          }
+
+          if (-not $asi) {
+            $dll = Get-ChildItem -Path . -Recurse -Filter *.dll |
+              Where-Object { $_.FullName -notmatch '\\(dist|artifacts|build)\\' -and $_.Name -notmatch '^(lib|Qt|SDL|glfw|imgui|d3d)' } |
+              Sort-Object Length -Descending |
+              Select-Object -First 1
+            if ($dll) {
+              Copy-Item $dll.FullName "dist/SilentAim.asi" -Force
+            }
+          } else {
+            Copy-Item $asi.FullName "dist/SilentAim.asi" -Force
+          }
+
+          if (-not (Test-Path "dist/SilentAim.asi")) {
+            throw "Ни один .asi или .dll не собран — упаковывать нечего."
+          }
+
+          Compress-Archive -Path "dist/*" -DestinationPath "SilentAim-win32.zip" -Force
+
+      - name: Upload ZIP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SilentAim-ASI-win32
-          path: artifacts/SilentAim.asi
+          name: SilentAim-win32-zip
+          path: SilentAim-win32.zip
           if-no-files-found: error
